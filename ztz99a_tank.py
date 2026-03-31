@@ -333,6 +333,15 @@ def build_gun_module():
     parts.append(_box([5.0, 1.8, 3.2], [38.0, -3.0, 22.8]))
     parts.append(_box([5.0, 1.8, 3.2], [38.0, 3.0, 29.2]))
 
+    # Add barrel support rings to reduce unsupported cantilever
+    # Ring 1 at X=65 (mid-barrel)
+    barrel_support_ring_1 = _annulus(2.0, 3.2, 0.8, [65.0, 0.0, 26.0], sections=32)
+    parts.append(barrel_support_ring_1)
+
+    # Ring 2 at X=80 (barrel tip area)
+    barrel_support_ring_2 = _annulus(2.0, 3.2, 0.8, [80.0, 0.0, 26.0], sections=32)
+    parts.append(barrel_support_ring_2)
+
     module = _union_meshes(parts)
     return module, {
         "gun_length": MAIN_GUN_LENGTH,
