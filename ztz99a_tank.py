@@ -81,14 +81,33 @@ def _orient_along_y(mesh):
     return rotated
 
 
+def _annulus_along_y(inner_radius, outer_radius, height, center, sections=32):
+    mesh = trimesh.creation.annulus(
+        r_min=inner_radius,
+        r_max=outer_radius,
+        height=height,
+        sections=sections,
+    )
+    mesh = _orient_along_y(mesh)
+    mesh.apply_translation(center)
+    return mesh
+
+
+def _union_meshes(meshes):
+    mesh_list = [mesh for mesh in meshes if mesh is not None]
+    if len(mesh_list) == 1:
+        return mesh_list[0].copy()
+    return trimesh.boolean.union(mesh_list, engine="manifold")
+
+
 def build_hull():
     parts = [
         _box([104.0, 34.0, 9.0], [0.0, 0.0, 4.5]),
-        _box([88.0, 40.0, 4.0], [-2.0, 0.0, 11.0]),
+        _box([88.0, 40.0, 4.0], [-2.0, 0.0, 10.8]),
         _box([26.0, 34.0, 5.6], [39.0, 0.0, 12.6]),
-        _box([24.0, 28.0, 1.8], [-28.0, 0.0, 17.0]),
-        _box([18.0, 28.0, 2.0], [-36.0, 0.0, 16.0]),
-        _box([12.0, 10.0, 1.6], [35.0, -5.0, 16.8]),
+        _box([24.0, 28.0, 1.8], [-28.0, 0.0, 14.4]),
+        _box([18.0, 28.0, 2.0], [-36.0, 0.0, 13.7]),
+        _box([12.0, 10.0, 1.6], [35.0, -5.0, 15.2]),
         _box([94.0, 4.0, 2.4], [0.0, -20.0, 13.0]),
         _box([94.0, 4.0, 2.4], [0.0, 20.0, 13.0]),
         _box([94.0, TRACK_WIDTH, 7.0], [0.0, -TRACK_CENTER_Y, 3.5]),
@@ -97,15 +116,25 @@ def build_hull():
             TURRET_RING_INNER_DIAMETER / 2,
             TURRET_RING_OUTER_DIAMETER / 2,
             3.2,
-            [SOCKET_CENTER_X, 0.0, 14.8],
+            [SOCKET_CENTER_X, 0.0, 14.2],
             sections=48,
         ),
     ]
 
+    driver_hinge_mounts = [
+        _box([1.4, 1.2, 1.6], [31.8, -6.2, 16.0]),
+        _box([1.4, 1.2, 1.6], [31.8, -3.8, 16.0]),
+    ]
+    driver_hinge_pin = _orient_along_y(
+        trimesh.creation.cylinder(radius=0.55, height=2.0, sections=18)
+    )
+    driver_hinge_pin.apply_translation([31.8, -5.0, 16.0])
+    parts.extend([*driver_hinge_mounts, driver_hinge_pin])
+
     engine_grilles = [
-        _box([4.0, 18.0, 0.8], [-34.0, 0.0, 17.6]),
-        _box([4.0, 18.0, 0.8], [-28.0, 0.0, 17.6]),
-        _box([4.0, 18.0, 0.8], [-22.0, 0.0, 17.6]),
+        _box([4.0, 18.0, 0.8], [-34.0, 0.0, 15.4]),
+        _box([4.0, 18.0, 0.8], [-28.0, 0.0, 15.4]),
+        _box([4.0, 18.0, 0.8], [-22.0, 0.0, 15.4]),
     ]
     parts.extend(engine_grilles)
 
@@ -143,7 +172,7 @@ def build_hull():
             cap.apply_translation([x_pos, side * 23.4, z_pos])
             parts.extend([axle, cap])
 
-    hull = trimesh.util.concatenate(parts)
+    hull = _union_meshes(parts)
     return hull, {
         "is_continuous_body": True,
         "front_glacis_angle_deg": 55.0,
@@ -155,6 +184,8 @@ def build_hull():
         "smoke_launcher_pad_pairs": 1,
         "side_skirt_inner_y": SIDE_SKIRT_INNER_Y,
         "track_outer_y": TRACK_CENTER_Y + TRACK_WIDTH / 2,
+        "driver_hinge_pin_diameter": 1.1,
+        "driver_hinge_support_z": 16.0,
     }
 
 
@@ -175,7 +206,7 @@ def build_single_wheel():
 
     spokes = []
     for angle_deg in range(0, 360, 60):
-        spoke = _box([0.9, 4.2, WHEEL_THICKNESS], [0.0, 0.0, 0.0])
+        spoke = _box([0.9, 7.2, WHEEL_THICKNESS], [0.0, 0.0, 0.0])
         spoke.apply_transform(
             trimesh.transformations.rotation_matrix(
                 np.radians(angle_deg), [0.0, 0.0, 1.0]
@@ -183,7 +214,7 @@ def build_single_wheel():
         )
         spokes.append(spoke)
 
-    return trimesh.util.concatenate([rim, hub, *spokes])
+    return _union_meshes([rim, hub, *spokes])
 
 
 def build_wheels():
@@ -222,11 +253,13 @@ def build_turret_shell():
 
     parts = [
         _box([22.0, 16.0, 5.0], [-6.0, 0.0, 24.5]),
-        _box([24.0, 18.0, 3.2], [12.0, 0.0, 29.2]),
-        _box([8.0, 14.0, 7.0], [35.0, 0.0, 26.0]),
+        _box([24.0, 18.0, 3.2], [12.0, 0.0, 28.8]),
+        _box([16.0, 14.0, 12.6], [39.0, 0.0, 23.5]),
+        _box([28.0, 9.0, 1.6], [25.0, 0.5, 18.0]),
         left_cheek,
         right_cheek,
-        _cylinder(3.2, 1.2, [8.0, 5.5, 32.4], sections=32),
+        _box([10.0, 10.0, 16.0], [8.0, 0.0, 22.0]),
+        _cylinder(3.2, 2.8, [8.0, 5.5, 31.6], sections=32),
         _cylinder(
             (TURRET_RING_INNER_DIAMETER - TURRET_CLEARANCE * 2) / 2,
             3.2,
@@ -234,7 +267,7 @@ def build_turret_shell():
             sections=48,
         ),
         _annulus(
-            (TURRET_RING_INNER_DIAMETER - 0.4) / 2,
+            9.6,
             TURRET_RING_INNER_DIAMETER / 2,
             0.8,
             [SOCKET_CENTER_X, 0.0, 12.5],
@@ -242,7 +275,19 @@ def build_turret_shell():
         ),
     ]
 
+    commander_hinge_mounts = [
+        _box([1.2, 1.2, 1.6], [4.8, 4.4, 31.8]),
+        _box([1.2, 1.2, 1.6], [4.8, 6.6, 31.8]),
+    ]
+    commander_hinge_pin = _orient_along_y(
+        trimesh.creation.cylinder(radius=0.55, height=1.8, sections=18)
+    )
+    commander_hinge_pin.apply_translation([4.8, 5.5, 31.8])
+    parts.extend([*commander_hinge_mounts, commander_hinge_pin])
+
     for x_pos, y_pos in [(19.0, -12.8), (19.0, 12.8)]:
+        pad = _box([9.0, 2.8, 4.8], [22.0, y_pos, 28.0])
+        parts.append(pad)
         for step in range(5):
             parts.append(
                 _cylinder(
@@ -253,15 +298,16 @@ def build_turret_shell():
                 )
             )
 
-    turret = trimesh.util.concatenate(parts)
+    turret = _union_meshes(parts)
     return turret, {
         "smoke_launcher_count": 10,
         "has_wedge_cheeks": True,
         "commander_side": "right",
         "rotation_peg_diameter": TURRET_RING_INNER_DIAMETER - TURRET_CLEARANCE * 2,
         "rotation_ring_diameter": TURRET_RING_INNER_DIAMETER,
-        "gun_cradle_width": 8.0,
-        "gun_cradle_height": 7.0,
+        "gun_cradle_width": 16.0,
+        "gun_cradle_height": 12.6,
+        "commander_hinge_pin_diameter": 1.1,
         "top_z": float(turret.bounds[1][2]),
     }
 
@@ -273,7 +319,8 @@ def build_gun_module():
     gun.apply_translation([75.0, 0.0, 26.0])
     parts.append(gun)
 
-    parts.append(_box([12.0, 8.0, 6.0], [42.0, 0.0, 26.0]))
+    parts.append(_box([14.0, 8.0, 8.0], [45.0, 0.0, 25.0]))
+    parts.append(_box([8.0, 8.0, 3.4], [39.0, 0.0, 19.3]))
 
     left_trunnion = _orient_along_y(trimesh.creation.cylinder(radius=1.6, height=2.4, sections=24))
     left_trunnion.apply_translation([38.0, -4.6, 26.0])
@@ -283,30 +330,31 @@ def build_gun_module():
     right_trunnion.apply_translation([38.0, 4.6, 26.0])
     parts.append(right_trunnion)
 
-    parts.append(_box([1.4, 1.8, 3.2], [35.0, -3.0, 22.8]))
-    parts.append(_box([1.4, 1.8, 3.2], [35.0, 3.0, 29.2]))
+    parts.append(_box([5.0, 1.8, 3.2], [38.0, -3.0, 22.8]))
+    parts.append(_box([5.0, 1.8, 3.2], [38.0, 3.0, 29.2]))
 
-    module = trimesh.util.concatenate(parts)
+    module = _union_meshes(parts)
     return module, {
         "gun_length": MAIN_GUN_LENGTH,
         "left_trunnion_diameter": 3.2,
         "right_trunnion_diameter": 3.2,
         "pitch_limits_deg": (GUN_PITCH_MIN_DEGREES, GUN_PITCH_MAX_DEGREES),
         "stop_count": 2,
+        "lower_mantlet_support_z": 21.0,
     }
 
 
 def build_hatches():
-    driver_lid = _cylinder(3.4, 1.2, [35.0, -5.0, 17.4], sections=32)
-    driver_loop = _orient_along_y(trimesh.creation.cylinder(radius=0.8, height=2.2, sections=18))
-    driver_loop.apply_translation([31.8, -5.0, 17.4])
+    driver_lid = _cylinder(3.4, 0.8, [35.0, -5.0, 16.388], sections=32)
+    driver_arm = _box([3.0, 1.2, 0.8], [33.2, -5.0, 16.388])
+    driver_loop = _annulus_along_y(0.8, 1.2, 1.4, [31.8, -5.0, 16.0], sections=24)
 
-    commander_lid = _cylinder(3.2, 1.0, [8.0, 5.5, 32.2], sections=32)
-    commander_loop = _orient_along_y(trimesh.creation.cylinder(radius=0.8, height=2.2, sections=18))
-    commander_loop.apply_translation([4.8, 5.5, 32.2])
+    commander_lid = _cylinder(3.0, 0.8, [8.2, 5.5, 32.2], sections=32)
+    commander_arm = _box([3.2, 1.0, 0.8], [6.4, 5.5, 32.2])
+    commander_loop = _annulus_along_y(0.8, 1.2, 1.2, [4.8, 5.5, 31.8], sections=24)
 
-    driver_hatch = trimesh.util.concatenate([driver_lid, driver_loop])
-    commander_hatch = trimesh.util.concatenate([commander_lid, commander_loop])
+    driver_hatch = _union_meshes([driver_lid, driver_arm, driver_loop])
+    commander_hatch = _union_meshes([commander_lid, commander_arm, commander_loop])
 
     return [driver_hatch, commander_hatch], {
         "driver_hatch_side": "front-left",
@@ -316,6 +364,56 @@ def build_hatches():
         "retained_by_loop_hinge": True,
         "hinge_loop_diameter": 1.6,
         "driver_clearance_from_ring": 4.0,
+        "openable_in_place": True,
+    }
+
+
+def build_printability_report():
+    hull, hull_metadata = build_hull()
+    turret, turret_metadata = build_turret_shell()
+    gun_metadata = build_gun_module()[1]
+    hatches, hatch_metadata = build_hatches()
+
+    gun_radius = 2.0
+    gun_center_z = 26.0
+    lower_support_top_z = gun_metadata["lower_mantlet_support_z"]
+    driver_hatch = hatches[0]
+    commander_hatch = hatches[1]
+
+    driver_hatch_swing_clearance = float(
+        driver_hatch.bounds[0][0] - (SOCKET_CENTER_X + TURRET_RING_OUTER_DIAMETER / 2)
+    )
+    commander_smoke_pad_inner_y = 12.8 - 2.8 / 2
+    commander_turret_edge_clearance = float(turret.bounds[1][1] - commander_hatch.bounds[1][1])
+    commander_hatch_swing_clearance = min(
+        float(commander_smoke_pad_inner_y - commander_hatch.bounds[1][1]),
+        commander_turret_edge_clearance,
+    )
+
+    return {
+        "mantlet_bridge_gap_mm": round(gun_center_z - gun_radius - lower_support_top_z, 3),
+        "critical_opening_support_z": lower_support_top_z,
+        "track_bottom_z": round(float(hull.bounds[0][2]), 3),
+        "wheel_clearance_mm": WHEEL_CLEARANCE,
+        "turret_ring_clearance_mm": TURRET_CLEARANCE,
+        "gun_trunnion_vertical_clearance_mm": round(
+            (turret_metadata["gun_cradle_height"] - gun_metadata["left_trunnion_diameter"]) / 2,
+            3,
+        ),
+        "gun_trunnion_horizontal_clearance_mm": round(
+            (turret_metadata["gun_cradle_width"] - gun_metadata["left_trunnion_diameter"]) / 2,
+            3,
+        ),
+        "side_skirt_inner_y": hull_metadata["side_skirt_inner_y"],
+        "track_outer_y": hull_metadata["track_outer_y"],
+        "driver_hatch_swing_clearance_mm": round(driver_hatch_swing_clearance, 3),
+        "commander_hatch_swing_clearance_mm": round(commander_hatch_swing_clearance, 3),
+        "driver_hatch_is_supported": bool(
+            driver_hatch.bounds[0][2] <= hull_metadata["driver_hinge_support_z"] + 0.05
+        ),
+        "commander_hatch_pin_engaged": bool(
+            turret_metadata["commander_hinge_pin_diameter"] < hatch_metadata["hinge_loop_diameter"]
+        ),
     }
 
 

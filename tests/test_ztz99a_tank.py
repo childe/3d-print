@@ -21,6 +21,7 @@ from ztz99a_tank import (
     build_gun_module,
     build_hatches,
     build_hull,
+    build_printability_report,
     build_turret_shell,
     build_wheels,
     export_tank_model,
@@ -89,6 +90,48 @@ def test_v2_turret_shell_has_wedge_form_and_launcher_details():
     assert round(metadata["top_z"], 1) == 33.0
 
 
+def test_v2_assembly_supports_lower_mantlet_opening():
+    turret, _ = build_turret_shell()
+    gun, metadata = build_gun_module()
+    combined = trimesh.util.concatenate([turret, gun])
+    verts = combined.vertices
+    mask = (
+        (verts[:, 0] >= 31.0)
+        & (verts[:, 0] <= 40.0)
+        & (abs(verts[:, 1]) <= 4.5)
+        & (verts[:, 2] <= 21.0)
+    )
+
+    assert mask.any()
+    assert metadata["lower_mantlet_support_z"] <= 21.0
+
+
+def test_v2_printability_report_limits_bridge_and_overhang_risk():
+    report = build_printability_report()
+
+    assert report["mantlet_bridge_gap_mm"] <= 4.0
+    assert report["critical_opening_support_z"] <= 21.0
+    assert report["track_bottom_z"] == 0.0
+
+
+def test_v2_printability_report_keeps_moving_part_clearances_in_fdm_range():
+    report = build_printability_report()
+
+    assert report["wheel_clearance_mm"] == 0.3
+    assert report["turret_ring_clearance_mm"] == 0.4
+    assert report["gun_trunnion_vertical_clearance_mm"] >= 1.8
+    assert report["gun_trunnion_horizontal_clearance_mm"] >= 2.4
+
+
+def test_v2_printability_report_tracks_hatch_swing_interference_clearance():
+    report = build_printability_report()
+
+    assert report["driver_hatch_swing_clearance_mm"] >= 4.0
+    assert report["commander_hatch_swing_clearance_mm"] >= 2.0
+    assert report["driver_hatch_is_supported"] is True
+    assert report["commander_hatch_pin_engaged"] is True
+
+
 def test_v2_gun_module_has_trunnions_and_pitch_limits():
     gun, metadata = build_gun_module()
 
@@ -120,6 +163,25 @@ def test_v2_hatches_support_driver_and_commander_opening():
     assert metadata["driver_clearance_from_ring"] >= 2.0
 
 
+def test_v2_hatches_have_matching_host_hinge_pins():
+    _, hull_metadata = build_hull()
+    _, turret_metadata = build_turret_shell()
+    _, hatch_metadata = build_hatches()
+
+    assert hull_metadata["driver_hinge_pin_diameter"] < hatch_metadata["hinge_loop_diameter"]
+    assert turret_metadata["commander_hinge_pin_diameter"] < hatch_metadata["hinge_loop_diameter"]
+    assert hatch_metadata["openable_in_place"] is True
+
+
+def test_v2_driver_hatch_is_supported_by_hull_hinge_mount():
+    hull, hull_metadata = build_hull()
+    hatches, _ = build_hatches()
+    driver_hatch = hatches[0]
+
+    assert round(float(driver_hatch.bounds[0][2] - hull_metadata["driver_hinge_support_z"]), 3) <= 0.05
+    assert hull.bounds[1][2] >= hull_metadata["driver_hinge_support_z"]
+
+
 def test_v2_assembly_returns_all_parts():
     meshes, metadata = assemble_tank()
 
@@ -129,6 +191,27 @@ def test_v2_assembly_returns_all_parts():
     assert metadata["has_gun_module"] is True
     assert metadata["turret_rotation_enabled"] is True
     assert metadata["gun_pitch_limits_deg"] == (GUN_PITCH_MIN_DEGREES, GUN_PITCH_MAX_DEGREES)
+
+
+def test_v2_subassemblies_are_single_connected_meshes():
+    hull, _ = build_hull()
+    turret_shell, _ = build_turret_shell()
+    gun_module, _ = build_gun_module()
+    wheels, _ = build_wheels()
+    hatches, _ = build_hatches()
+
+    assert len(hull.split(only_watertight=False)) == 1
+    assert len(turret_shell.split(only_watertight=False)) == 1
+    assert len(gun_module.split(only_watertight=False)) == 1
+    assert all(len(wheel.split(only_watertight=False)) == 1 for wheel in wheels)
+    assert all(len(hatch.split(only_watertight=False)) == 1 for hatch in hatches)
+
+
+def test_v2_exported_mesh_contains_only_expected_print_in_place_parts():
+    meshes, _ = assemble_tank()
+    combined = trimesh.util.concatenate(meshes)
+
+    assert len(combined.split(only_watertight=False)) == 17
 
 
 def test_v2_export_tank_model_writes_stl(tmp_path: Path):
