@@ -55,7 +55,7 @@ uv run python earth_cutaway.py
 
 ---
 
-### `ztz99a_tank.py` — ZTZ-99A 一体成型坦克
+### `ztz99a_tank.py` — ZTZ-99A 主战坦克 v2
 
 生成 1:73 比例的 ZTZ-99A（99A 式主战坦克）3D 打印模型，输出单个 `ztz99a_tank.stl`。
 
@@ -63,9 +63,12 @@ uv run python earth_cutaway.py
 
 - 总长 150mm（含炮管）
 - 车体长 104mm，车宽 48mm，车高 33mm
-- 炮塔与炮管一体，可 360° 旋转
-- 左右各 6 个负重轮，共 12 个，可原地转动
-- 适合 FDM 打印的 print-in-place 一体成型布局
+- 更贴近真实 99A 的楔形炮塔、烟幕弹、发动机舱和分段侧裙板
+- 炮塔 360° 旋转
+- 炮管 -5° 到 +15° 俯仰
+- 12 个负重轮可转
+- 驾驶员舱盖与车长舱盖可开合
+- 适合 FDM 打印的 print-in-place 一体成型布局，允许少量支撑
 
 **使用方法：**
 

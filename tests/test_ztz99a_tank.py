@@ -4,8 +4,11 @@ import trimesh
 
 from ztz99a_tank import (
     AXLE_DIAMETER,
-    BODY_HEIGHT,
     BODY_WIDTH,
+    DRIVER_HATCH_SWING_DEGREES,
+    GUN_PITCH_MAX_DEGREES,
+    GUN_PITCH_MIN_DEGREES,
+    HATCH_SWING_DEGREES,
     HULL_LENGTH,
     MAIN_GUN_LENGTH,
     OUTPUT_PATH,
@@ -14,106 +17,122 @@ from ztz99a_tank import (
     WHEEL_CLEARANCE,
     WHEEL_COUNT_PER_SIDE,
     WHEEL_DIAMETER,
-    WHEEL_THICKNESS,
     assemble_tank,
-    build_turret,
-    build_wheels,
+    build_gun_module,
+    build_hatches,
     build_hull,
+    build_turret_shell,
+    build_wheels,
     export_tank_model,
-    wheel_center_positions,
 )
 
 
-def test_core_dimensions_constants():
+def test_v2_motion_constants_match_spec():
     assert TOTAL_LENGTH == 150.0
     assert HULL_LENGTH == 104.0
-    assert WHEEL_COUNT_PER_SIDE == 6
-
-
-def test_wheel_centers_are_six_per_side_and_evenly_spaced():
-    left, right = wheel_center_positions()
-
-    assert len(left) == 6
-    assert len(right) == 6
     assert BODY_WIDTH == 48.0
-    assert BODY_HEIGHT == 16.0
-    assert WHEEL_DIAMETER == 9.6
-    assert left[0][0] < left[-1][0]
-    assert round(left[1][0] - left[0][0], 2) == round(left[2][0] - left[1][0], 2)
-    assert left[0][1] == -right[0][1]
+    assert MAIN_GUN_LENGTH == 46.0
+    assert WHEEL_COUNT_PER_SIDE == 6
+    assert TURRET_CLEARANCE == 0.4
+    assert GUN_PITCH_MIN_DEGREES == -5.0
+    assert GUN_PITCH_MAX_DEGREES == 15.0
+    assert DRIVER_HATCH_SWING_DEGREES == 120.0
+    assert HATCH_SWING_DEGREES == 120.0
 
 
-def test_wheel_centers_sit_below_hull():
-    left, _ = wheel_center_positions()
-    z_center = left[0][2]
-    top_of_wheel = z_center + WHEEL_DIAMETER / 2
-
-    assert top_of_wheel < BODY_HEIGHT
-
-
-def test_hull_contains_turret_socket_and_twelve_axles():
+def test_v2_hull_is_continuous_and_not_a_plain_box():
     hull, metadata = build_hull()
 
     assert hull.is_volume
-    assert round(metadata["bounds"][0], 1) == -52.0
-    assert round(metadata["bounds"][1], 1) == 52.0
-    assert metadata["axle_count"] == 12
-    assert metadata["turret_socket_diameter"] == 20.0
-    assert metadata["axle_diameter"] == AXLE_DIAMETER
+    assert metadata["is_continuous_body"] is True
+    assert metadata["front_glacis_angle_deg"] >= 55.0
+    assert metadata["engine_deck_step_height"] >= 1.0
+    assert metadata["turret_ring_outer_diameter"] > metadata["turret_ring_inner_diameter"]
+    assert metadata["engine_grille_count"] == 3
+    assert metadata["side_skirt_panel_count"] == 3
+    assert round(hull.extents[0], 1) == HULL_LENGTH
+    assert round(hull.extents[1], 1) == BODY_WIDTH
 
 
-def test_hull_metadata_records_skirt_cover_height():
-    _, metadata = build_hull()
-
-    assert metadata["skirt_bottom_z"] > 5.0
-    assert metadata["skirt_bottom_z"] < 12.0
-
-
-def test_build_wheels_returns_twelve_wheels_with_clearance_hole():
+def test_v2_wheels_keep_rotation_clearance_and_visual_layers():
     wheels, metadata = build_wheels()
 
     assert len(wheels) == 12
+    assert metadata["count"] == 12
     assert metadata["diameter"] == WHEEL_DIAMETER
-    assert metadata["thickness"] == WHEEL_THICKNESS
     assert metadata["inner_hole_diameter"] == AXLE_DIAMETER + WHEEL_CLEARANCE * 2
+    assert metadata["has_outer_rim"] is True
+    assert metadata["has_hub_boss"] is True
+    assert metadata["spoke_count"] == 6
 
 
-def test_wheels_are_mirrored_across_hull_centerline():
+def test_v2_wheels_remain_visible_below_side_skirts():
     wheels, _ = build_wheels()
-    centroids = sorted((round(mesh.centroid[0], 2), round(mesh.centroid[1], 2)) for mesh in wheels)
+    _, hull_metadata = build_hull()
 
-    assert centroids[0][1] < 0
-    assert centroids[-1][1] > 0
-    assert {value for _, value in centroids} == {-20.8, 20.8}
+    wheel_outer_y = max(max(abs(mesh.bounds[0][1]), abs(mesh.bounds[1][1])) for mesh in wheels)
+
+    assert wheel_outer_y > hull_metadata["side_skirt_inner_y"]
+    assert hull_metadata["track_outer_y"] >= 23.5
 
 
-def test_build_turret_returns_snap_fit_rotating_module():
-    turret, metadata = build_turret()
+def test_v2_turret_shell_has_wedge_form_and_launcher_details():
+    turret, metadata = build_turret_shell()
 
     assert turret.is_volume
-    assert metadata["gun_length"] == MAIN_GUN_LENGTH
-    assert metadata["peg_diameter"] == 20.0 - TURRET_CLEARANCE * 2
-    assert metadata["snap_ring_diameter"] > metadata["peg_diameter"]
+    assert metadata["smoke_launcher_count"] == 10
+    assert metadata["has_wedge_cheeks"] is True
+    assert metadata["commander_side"] == "right"
+    assert metadata["rotation_peg_diameter"] < metadata["rotation_ring_diameter"]
+    assert metadata["gun_cradle_width"] >= 7.0
+    assert metadata["gun_cradle_height"] >= 6.0
     assert round(metadata["top_z"], 1) == 33.0
 
 
-def test_turret_centroid_stays_near_socket_axis():
-    turret, _ = build_turret()
+def test_v2_gun_module_has_trunnions_and_pitch_limits():
+    gun, metadata = build_gun_module()
 
-    assert 0.0 < turret.centroid[0] < 24.0
-    assert abs(turret.centroid[1]) < 1.0
+    assert gun.is_volume
+    assert metadata["gun_length"] == MAIN_GUN_LENGTH
+    assert metadata["left_trunnion_diameter"] == metadata["right_trunnion_diameter"]
+    assert metadata["pitch_limits_deg"] == (GUN_PITCH_MIN_DEGREES, GUN_PITCH_MAX_DEGREES)
+    assert metadata["stop_count"] == 2
 
 
-def test_assemble_tank_returns_fourteen_meshes():
+def test_v2_gun_module_fits_inside_turret_cradle_window():
+    _, gun_metadata = build_gun_module()
+    _, turret_metadata = build_turret_shell()
+
+    assert gun_metadata["left_trunnion_diameter"] < turret_metadata["gun_cradle_height"]
+    assert gun_metadata["left_trunnion_diameter"] < turret_metadata["gun_cradle_width"]
+
+
+def test_v2_hatches_support_driver_and_commander_opening():
+    hatches, metadata = build_hatches()
+
+    assert len(hatches) == 2
+    assert metadata["driver_hatch_side"] == "front-left"
+    assert metadata["commander_hatch_side"] == "turret-right"
+    assert metadata["driver_hatch_swing_deg"] == DRIVER_HATCH_SWING_DEGREES
+    assert metadata["commander_hatch_swing_deg"] == HATCH_SWING_DEGREES
+    assert metadata["retained_by_loop_hinge"] is True
+    assert metadata["hinge_loop_diameter"] >= 1.6
+    assert metadata["driver_clearance_from_ring"] >= 2.0
+
+
+def test_v2_assembly_returns_all_parts():
     meshes, metadata = assemble_tank()
 
-    assert len(meshes) == 14
+    assert len(meshes) == 17
     assert metadata["wheel_count"] == 12
-    assert metadata["has_turret"] is True
+    assert metadata["hatch_count"] == 2
+    assert metadata["has_gun_module"] is True
+    assert metadata["turret_rotation_enabled"] is True
+    assert metadata["gun_pitch_limits_deg"] == (GUN_PITCH_MIN_DEGREES, GUN_PITCH_MAX_DEGREES)
 
 
-def test_export_tank_model_writes_stl(tmp_path: Path):
-    output = tmp_path / "ztz99a_tank.stl"
+def test_v2_export_tank_model_writes_stl(tmp_path: Path):
+    output = tmp_path / OUTPUT_PATH.name
 
     export_tank_model(output)
 
@@ -121,13 +140,21 @@ def test_export_tank_model_writes_stl(tmp_path: Path):
     assert output.stat().st_size > 0
 
 
-def test_exported_mesh_matches_spec_bounds(tmp_path: Path):
+def test_v2_exported_mesh_matches_spec_bounds(tmp_path: Path):
     output = tmp_path / OUTPUT_PATH.name
     export_tank_model(output)
 
     mesh = trimesh.load_mesh(output, force="mesh")
-    size = mesh.extents
 
-    assert round(size[0], 1) == 150.0
-    assert round(size[1], 1) == 48.0
-    assert round(size[2], 1) == 33.0
+    assert round(mesh.extents[0], 1) == 150.0
+    assert round(mesh.extents[1], 1) == 48.0
+    assert round(mesh.extents[2], 1) == 33.0
+
+
+def test_readme_mentions_v2_movable_features():
+    readme_text = Path("README.md").read_text(encoding="utf-8")
+
+    assert "炮塔 360° 旋转" in readme_text
+    assert "炮管 -5° 到 +15° 俯仰" in readme_text
+    assert "12 个负重轮可转" in readme_text
+    assert "驾驶员舱盖与车长舱盖可开合" in readme_text
