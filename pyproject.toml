@@ -1,0 +1,18 @@
+[project]
+name = "3d-print-models"
+version = "0.1.0"
+description = "Python scripts for generating printable STL models"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=2.0",
+  "trimesh>=4.0",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

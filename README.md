@@ -7,9 +7,10 @@
 - Python 3.12+
 - [trimesh](https://trimesh.org/) — 三角网格处理库
 - [NumPy](https://numpy.org/)
+- [uv](https://docs.astral.sh/uv/) — 依赖和虚拟环境管理
 
 ```bash
-pip install trimesh numpy
+uv sync
 ```
 
 ## 脚本说明
@@ -47,10 +48,38 @@ pip install trimesh numpy
 **使用方法：**
 
 ```bash
-python earth_cutaway.py
+uv run python earth_cutaway.py
 ```
 
 运行后在当前目录生成 `earth_cutaway.stl`。
+
+---
+
+### `ztz99a_tank.py` — ZTZ-99A 一体成型坦克
+
+生成 1:73 比例的 ZTZ-99A（99A 式主战坦克）3D 打印模型，输出单个 `ztz99a_tank.stl`。
+
+**模型特征：**
+
+- 总长 150mm（含炮管）
+- 车体长 104mm，车宽 48mm，车高 33mm
+- 炮塔与炮管一体，可 360° 旋转
+- 左右各 6 个负重轮，共 12 个，可原地转动
+- 适合 FDM 打印的 print-in-place 一体成型布局
+
+**使用方法：**
+
+```bash
+uv run python ztz99a_tank.py
+```
+
+运行后在当前目录生成 `ztz99a_tank.stl`。
+
+**测试：**
+
+```bash
+uv run pytest -v
+```
 
 ---
 
