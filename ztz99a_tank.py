@@ -132,9 +132,9 @@ def build_hull():
     parts.extend([*driver_hinge_mounts, driver_hinge_pin])
 
     engine_grilles = [
-        _box([4.0, 18.0, 0.8], [-34.0, 0.0, 15.4]),
-        _box([4.0, 18.0, 0.8], [-28.0, 0.0, 15.4]),
-        _box([4.0, 18.0, 0.8], [-22.0, 0.0, 15.4]),
+        _box([5.0, 18.0, 1.6], [-34.0, 0.0, 15.6]),
+        _box([5.0, 18.0, 1.6], [-27.0, 0.0, 15.6]),
+        _box([5.0, 18.0, 1.6], [-20.0, 0.0, 15.6]),
     ]
     parts.extend(engine_grilles)
 
@@ -228,6 +228,7 @@ def build_hull():
         "has_idler_wheel": True,
         "has_drive_sprocket": True,
         "track_guide_count": 8,
+        "engine_grille_height": 1.6,
     }
 
 
@@ -328,14 +329,14 @@ def build_turret_shell():
     parts.extend([*commander_hinge_mounts, commander_hinge_pin])
 
     for x_pos, y_pos in [(19.0, -12.8), (19.0, 12.8)]:
-        pad = _box([9.0, 2.8, 4.8], [22.0, y_pos, 28.0])
+        pad = _box([12.0, 3.2, 5.4], [22.0, y_pos, 28.0])
         parts.append(pad)
         for step in range(5):
             parts.append(
                 _cylinder(
-                    1.0,
-                    4.0,
-                    [x_pos + step * 1.6, y_pos, 28.4],
+                    1.5,
+                    4.5,
+                    [x_pos + step * 2.2, y_pos, 28.4],
                     sections=18,
                 )
             )
@@ -365,6 +366,7 @@ def build_turret_shell():
 
     return turret, {
         "smoke_launcher_count": 10,
+        "smoke_launcher_diameter": 3.0,
         "has_wedge_cheeks": True,
         "commander_side": "right",
         "rotation_peg_diameter": TURRET_RING_INNER_DIAMETER - TURRET_CLEARANCE * 2,

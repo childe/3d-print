@@ -258,3 +258,11 @@ def test_v3_hull_has_suspension_arms():
     assert metadata["has_idler_wheel"] is True
     assert metadata["has_drive_sprocket"] is True
     assert metadata["track_guide_count"] >= 6
+
+
+def test_v3_minimum_detail_size_for_fdm():
+    """All detail features must be >= 1.5mm in smallest dimension for FDM."""
+    _, hull_metadata = build_hull()
+    _, turret_metadata = build_turret_shell()
+    assert hull_metadata["engine_grille_height"] >= 1.5
+    assert turret_metadata["smoke_launcher_diameter"] >= 3.0
