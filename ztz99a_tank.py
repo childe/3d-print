@@ -172,6 +172,44 @@ def build_hull():
             cap.apply_translation([x_pos, side * 23.4, z_pos])
             parts.extend([axle, cap])
 
+    # Suspension arms - connect hull body to each axle position
+    for side_centers in wheel_center_positions():
+        for x_pos, y_pos, z_pos in side_centers:
+            side = 1.0 if y_pos > 0 else -1.0
+            arm = _box([3.0, 6.0, 2.0], [x_pos, side * 19.5, 4.0])
+            parts.append(arm)
+
+    # Track texture - periodic ridges along both track runs
+    for x_offset in np.arange(-44.0, 44.0, 4.0):
+        for side_y in [-TRACK_CENTER_Y, TRACK_CENTER_Y]:
+            ridge = _box([1.5, TRACK_WIDTH, 1.0], [x_offset, side_y, 0.5])
+            parts.append(ridge)
+
+    # Idler wheel (rear) and drive sprocket (front)
+    for side_y in [-WHEEL_CENTER_Y, WHEEL_CENTER_Y]:
+        sprocket = _orient_along_y(
+            trimesh.creation.cylinder(radius=4.0, height=4.2, sections=24)
+        )
+        sprocket.apply_translation([42.0, side_y, 6.0])
+        parts.append(sprocket)
+
+        idler = _orient_along_y(
+            trimesh.creation.cylinder(radius=4.0, height=4.2, sections=24)
+        )
+        idler.apply_translation([-42.0, side_y, 6.0])
+        parts.append(idler)
+
+    # Return rollers on top of track runs
+    track_guides = []
+    for x_offset in np.linspace(-30.0, 30.0, 4):
+        for side_y in [-WHEEL_CENTER_Y, WHEEL_CENTER_Y]:
+            roller = _orient_along_y(
+                trimesh.creation.cylinder(radius=1.8, height=3.6, sections=16)
+            )
+            roller.apply_translation([x_offset, side_y, 8.0])
+            track_guides.append(roller)
+    parts.extend(track_guides)
+
     hull = _union_meshes(parts)
     return hull, {
         "is_continuous_body": True,
@@ -186,6 +224,10 @@ def build_hull():
         "track_outer_y": TRACK_CENTER_Y + TRACK_WIDTH / 2,
         "driver_hinge_pin_diameter": 1.1,
         "driver_hinge_support_z": 16.0,
+        "suspension_arm_count": 12,
+        "has_idler_wheel": True,
+        "has_drive_sprocket": True,
+        "track_guide_count": 8,
     }
 
 

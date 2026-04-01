@@ -249,3 +249,12 @@ def test_v3_turret_has_trunnion_bearing_holes():
     assert metadata["left_bearing_hole_radius"] >= 2.0
     assert metadata["right_bearing_hole_radius"] >= 2.0
     assert metadata["bearing_hole_clearance"] >= 0.4
+
+
+def test_v3_hull_has_suspension_arms():
+    """Hull must have suspension arms connecting axles to hull body."""
+    _, metadata = build_hull()
+    assert metadata["suspension_arm_count"] == 12
+    assert metadata["has_idler_wheel"] is True
+    assert metadata["has_drive_sprocket"] is True
+    assert metadata["track_guide_count"] >= 6
