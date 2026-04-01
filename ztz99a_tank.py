@@ -110,8 +110,17 @@ def build_hull():
         _box([12.0, 10.0, 1.6], [35.0, -5.0, 15.2]),
         _box([94.0, 4.0, 2.4], [0.0, -20.0, 13.0]),
         _box([94.0, 4.0, 2.4], [0.0, 20.0, 13.0]),
-        _box([94.0, TRACK_WIDTH, 7.0], [0.0, -TRACK_CENTER_Y, 3.5]),
-        _box([94.0, TRACK_WIDTH, 7.0], [0.0, TRACK_CENTER_Y, 3.5]),
+        # Track bottom band (inner continuous surface)
+        _box([94.0, TRACK_WIDTH, 1.4], [0.0, -TRACK_CENTER_Y, 1.3]),
+        _box([94.0, TRACK_WIDTH, 1.4], [0.0, TRACK_CENTER_Y, 1.3]),
+        # Track top return band
+        _box([80.0, TRACK_WIDTH, 1.2], [0.0, -TRACK_CENTER_Y, 9.4]),
+        _box([80.0, TRACK_WIDTH, 1.2], [0.0, TRACK_CENTER_Y, 9.4]),
+        # Front/rear track vertical connectors (wrap around sprocket/idler)
+        _box([5.0, TRACK_WIDTH, 10.0], [44.0, -TRACK_CENTER_Y, 5.0]),
+        _box([5.0, TRACK_WIDTH, 10.0], [44.0, TRACK_CENTER_Y, 5.0]),
+        _box([5.0, TRACK_WIDTH, 10.0], [-44.0, -TRACK_CENTER_Y, 5.0]),
+        _box([5.0, TRACK_WIDTH, 10.0], [-44.0, TRACK_CENTER_Y, 5.0]),
         _annulus(
             TURRET_RING_INNER_DIAMETER / 2,
             TURRET_RING_OUTER_DIAMETER / 2,
@@ -179,11 +188,10 @@ def build_hull():
             arm = _box([3.0, 6.0, 2.0], [x_pos, side * 19.5, 4.0])
             parts.append(arm)
 
-    # Track texture - periodic ridges along both track runs
-    for x_offset in np.arange(-44.0, 44.0, 4.0):
+    # Individual track link pads (ground contact surface, every 2.5mm)
+    for x_offset in np.arange(-46.0, 47.0, 2.5):
         for side_y in [-TRACK_CENTER_Y, TRACK_CENTER_Y]:
-            ridge = _box([1.5, TRACK_WIDTH, 1.0], [x_offset, side_y, 0.5])
-            parts.append(ridge)
+            parts.append(_box([1.8, TRACK_WIDTH, 0.8], [x_offset, side_y, 0.4]))
 
     # Idler wheel (rear) and drive sprocket (front)
     for side_y in [-WHEEL_CENTER_Y, WHEEL_CENTER_Y]:
