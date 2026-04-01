@@ -134,17 +134,7 @@ def build_hull():
         _box([12.0, 10.0, 1.6], [35.0, -5.0, 15.2]),
         _box([94.0, 4.0, 2.4], [0.0, -20.0, 13.0]),
         _box([94.0, 4.0, 2.4], [0.0, 20.0, 13.0]),
-        # Track bottom band (inner continuous surface)
-        _box([94.0, TRACK_WIDTH, 1.4], [0.0, -TRACK_CENTER_Y, 1.3]),
-        _box([94.0, TRACK_WIDTH, 1.4], [0.0, TRACK_CENTER_Y, 1.3]),
-        # Track top return band
-        _box([80.0, TRACK_WIDTH, 1.2], [0.0, -TRACK_CENTER_Y, 9.4]),
-        _box([80.0, TRACK_WIDTH, 1.2], [0.0, TRACK_CENTER_Y, 9.4]),
-        # Front/rear track vertical connectors (wrap around sprocket/idler)
-        _box([5.0, TRACK_WIDTH, 10.0], [44.0, -TRACK_CENTER_Y, 5.0]),
-        _box([5.0, TRACK_WIDTH, 10.0], [44.0, TRACK_CENTER_Y, 5.0]),
-        _box([5.0, TRACK_WIDTH, 10.0], [-44.0, -TRACK_CENTER_Y, 5.0]),
-        _box([5.0, TRACK_WIDTH, 10.0], [-44.0, TRACK_CENTER_Y, 5.0]),
+        # Turret ring base (connects hull and turret)
         _annulus(
             TURRET_RING_INNER_DIAMETER / 2,
             TURRET_RING_OUTER_DIAMETER / 2,
@@ -212,10 +202,30 @@ def build_hull():
             arm = _box([3.0, 6.0, 2.0], [x_pos, side * 19.5, 4.0])
             parts.append(arm)
 
-    # Individual track link pads (ground contact surface, every 2.5mm)
-    for x_offset in np.arange(-46.0, 47.0, 2.5):
+    # Track system - individual track links with visible gaps
+    # Track link parameters
+    link_length = 3.0  # Length of each track link
+    link_gap = 0.8  # Gap between links (visible separation)
+    track_start = -46.0
+    track_end = 46.0
+    link_count = int((track_end - track_start) / (link_length + link_gap)) + 1
+
+    for i in range(link_count):
+        x_pos = track_start + i * (link_length + link_gap)
         for side_y in [-TRACK_CENTER_Y, TRACK_CENTER_Y]:
-            parts.append(_box([1.8, TRACK_WIDTH, 0.8], [x_offset, side_y, 0.4]))
+            # Main track link body (ground contact pad)
+            parts.append(_box([link_length, TRACK_WIDTH, 1.2], [x_pos, side_y, 0.6]))
+
+            # Track link side rails (raised edges creating distinct look)
+            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y - TRACK_WIDTH/2 + 0.4, 0.8]))
+            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y + TRACK_WIDTH/2 - 0.4, 0.8]))
+
+            # Center guide tooth (fits between drive sprocket teeth)
+            parts.append(_box([link_length * 0.6, 1.2, 2.0], [x_pos, side_y, 2.0]))
+
+            # Connection pins (visual detail at link ends)
+            parts.append(_box([0.3, TRACK_WIDTH * 0.7, 0.8], [x_pos - link_length/2, side_y, 1.0]))
+            parts.append(_box([0.3, TRACK_WIDTH * 0.7, 0.8], [x_pos + link_length/2, side_y, 1.0]))
 
     # Idler wheel (rear) and drive sprocket (front)
     for side_y in [-WHEEL_CENTER_Y, WHEEL_CENTER_Y]:
