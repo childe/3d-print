@@ -241,3 +241,11 @@ def test_readme_mentions_v2_movable_features():
     assert "炮管 -5° 到 +15° 俯仰" in readme_text
     assert "12 个负重轮可转" in readme_text
     assert "驾驶员舱盖与车长舱盖可开合" in readme_text
+
+
+def test_v3_turret_has_trunnion_bearing_holes():
+    """Turret front box must have bearing holes so gun trunnions can rotate."""
+    turret, metadata = build_turret_shell()
+    assert metadata["left_bearing_hole_radius"] >= 2.0
+    assert metadata["right_bearing_hole_radius"] >= 2.0
+    assert metadata["bearing_hole_clearance"] >= 0.4

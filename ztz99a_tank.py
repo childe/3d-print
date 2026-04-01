@@ -254,7 +254,7 @@ def build_turret_shell():
     parts = [
         _box([22.0, 16.0, 5.0], [-6.0, 0.0, 24.5]),
         _box([24.0, 18.0, 3.2], [12.0, 0.0, 28.8]),
-        _box([16.0, 14.0, 12.6], [39.0, 0.0, 23.5]),
+        _box([16.0, 18.0, 12.6], [39.0, 0.0, 23.5]),
         _box([28.0, 9.0, 1.6], [25.0, 0.5, 18.0]),
         left_cheek,
         right_cheek,
@@ -298,17 +298,42 @@ def build_turret_shell():
                 )
             )
 
-    turret = _union_meshes(parts)
+    turret_solid = _union_meshes(parts)
+
+    # Boolean-subtract trunnion bearing holes for gun pitch clearance
+    bearing_hole_radius = 2.0  # trunnion radius (1.6) + 0.4mm clearance
+    left_bearing_hole = _orient_along_y(
+        trimesh.creation.cylinder(radius=bearing_hole_radius, height=4.0, sections=32)
+    )
+    left_bearing_hole.apply_translation([38.0, -4.6, 26.0])
+
+    right_bearing_hole = _orient_along_y(
+        trimesh.creation.cylinder(radius=bearing_hole_radius, height=4.0, sections=32)
+    )
+    right_bearing_hole.apply_translation([38.0, 4.6, 26.0])
+
+    # Subtract a channel for gun breech clearance (breech is [14,8,8] at [45,0,25])
+    breech_channel = _box([14.8, 8.8, 8.8], [45.0, 0.0, 25.0])
+
+    subtraction = _union_meshes([left_bearing_hole, right_bearing_hole, breech_channel])
+    turret = trimesh.boolean.difference(
+        [turret_solid, subtraction],
+        engine="manifold",
+    )
+
     return turret, {
         "smoke_launcher_count": 10,
         "has_wedge_cheeks": True,
         "commander_side": "right",
         "rotation_peg_diameter": TURRET_RING_INNER_DIAMETER - TURRET_CLEARANCE * 2,
         "rotation_ring_diameter": TURRET_RING_INNER_DIAMETER,
-        "gun_cradle_width": 16.0,
+        "gun_cradle_width": 18.0,
         "gun_cradle_height": 12.6,
         "commander_hinge_pin_diameter": 1.1,
         "top_z": float(turret.bounds[1][2]),
+        "left_bearing_hole_radius": bearing_hole_radius,
+        "right_bearing_hole_radius": bearing_hole_radius,
+        "bearing_hole_clearance": 0.4,
     }
 
 
