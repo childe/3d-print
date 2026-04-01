@@ -102,11 +102,35 @@ def _union_meshes(meshes):
 
 def build_hull():
     parts = [
+        # Main hull body - lower part
         _box([104.0, 34.0, 9.0], [0.0, 0.0, 4.5]),
+        # Upper hull front - ZTZ-99A has large angled glacis
+        # Main upper deck
         _box([88.0, 40.0, 4.0], [-2.0, 0.0, 10.8]),
-        _box([26.0, 34.0, 5.6], [39.0, 0.0, 12.6]),
+        # Raised front hull section (turret ring base) - connects closely to turret
+        _box([32.0, 36.0, 6.0], [16.0, 0.0, 12.0]),
+        # Front glacis - angled armor plate
+        _box([24.0, 34.0, 4.0], [40.0, 0.0, 11.0]),
+        # Rear engine deck
         _box([24.0, 28.0, 1.8], [-28.0, 0.0, 14.4]),
         _box([18.0, 28.0, 2.0], [-36.0, 0.0, 13.7]),
+        # Small details
+        # Turret ring / turret base - creates visual connection between hull and turret
+        _annulus(
+            TURRET_RING_INNER_DIAMETER / 2 - 1.0,
+            TURRET_RING_OUTER_DIAMETER / 2 + 1.5,
+            2.5,
+            [SOCKET_CENTER_X, 0.0, 15.5],
+            sections=48,
+        ),
+        # Turret ring armor collar - raised ring around turret base
+        _annulus(
+            TURRET_RING_OUTER_DIAMETER / 2 + 0.5,
+            TURRET_RING_OUTER_DIAMETER / 2 + 4.0,
+            1.8,
+            [SOCKET_CENTER_X, 0.0, 16.2],
+            sections=48,
+        ),
         _box([12.0, 10.0, 1.6], [35.0, -5.0, 15.2]),
         _box([94.0, 4.0, 2.4], [0.0, -20.0, 13.0]),
         _box([94.0, 4.0, 2.4], [0.0, 20.0, 13.0]),
@@ -303,9 +327,23 @@ def build_turret_shell():
     )
 
     parts = [
+        # Turret base / ring connection - sits directly on hull turret ring
+        _annulus(
+            (TURRET_RING_INNER_DIAMETER - 1.0) / 2,
+            (TURRET_RING_OUTER_DIAMETER + 2.0) / 2,
+            2.0,
+            [SOCKET_CENTER_X, 0.0, 17.8],
+            sections=48,
+        ),
+        # Turret lower armor - angled transition from ring to main turret
+        _box([18.0, 20.0, 6.0], [0.0, 0.0, 21.0]),
+        _box([24.0, 16.0, 4.0], [-8.0, 0.0, 20.5]),
+        # Main turret body
         _box([22.0, 16.0, 5.0], [-6.0, 0.0, 24.5]),
         _box([24.0, 18.0, 3.2], [12.0, 0.0, 28.8]),
+        # Turret front - armor face around gun mount
         _box([16.0, 18.0, 12.6], [39.0, 0.0, 23.5]),
+        # Lower front plate / gun shield base
         _box([28.0, 9.0, 1.6], [25.0, 0.5, 18.0]),
         left_cheek,
         right_cheek,
