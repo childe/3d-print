@@ -132,16 +132,9 @@ def build_hull():
             sections=48,
         ),
         _box([12.0, 10.0, 1.6], [35.0, -5.0, 15.2]),
-        _box([94.0, 4.0, 2.4], [0.0, -20.0, 13.0]),
-        _box([94.0, 4.0, 2.4], [0.0, 20.0, 13.0]),
-        # Turret ring base (connects hull and turret)
-        _annulus(
-            TURRET_RING_INNER_DIAMETER / 2,
-            TURRET_RING_OUTER_DIAMETER / 2,
-            3.2,
-            [SOCKET_CENTER_X, 0.0, 14.2],
-            sections=48,
-        ),
+        # Side mudguard/lower hull walls - creates clear boundary with tracks
+        _box([100.0, 2.0, 8.0], [0.0, -17.0, 5.0]),
+        _box([100.0, 2.0, 8.0], [0.0, 17.0, 5.0]),
     ]
 
     driver_hinge_mounts = [
@@ -202,30 +195,69 @@ def build_hull():
             arm = _box([3.0, 6.0, 2.0], [x_pos, side * 19.5, 4.0])
             parts.append(arm)
 
-    # Track system - individual track links with visible gaps
-    # Track link parameters
+    # Closed loop track system wrapping around road wheels
+    # Track parameters
     link_length = 3.0  # Length of each track link
-    link_gap = 0.8  # Gap between links (visible separation)
-    track_start = -46.0
-    track_end = 46.0
-    link_count = int((track_end - track_start) / (link_length + link_gap)) + 1
+    link_gap = 0.6  # Gap between links (visible separation)
+    wheel_radius = WHEEL_DIAMETER / 2  # 4.8mm
+    wheel_center_z = WHEEL_CENTER_Z  # 5.6mm
 
-    for i in range(link_count):
-        x_pos = track_start + i * (link_length + link_gap)
+    # Calculate track path geometry
+    # Bottom run (ground contact): straight line below wheels
+    bottom_z = 0.6  # Ground clearance for track bottom
+    top_z = wheel_center_z + wheel_radius + 0.8  # Top return run height
+
+    # Front and rear wheel positions for wrap-around
+    wheel_x_positions = np.linspace(-36.0, 36.0, WHEEL_COUNT_PER_SIDE)
+    front_x = wheel_x_positions[-1] + 6.0  # Front of track (beyond front wheel)
+    rear_x = wheel_x_positions[0] - 6.0   # Rear of track (beyond rear wheel)
+
+    # Generate track links along the path
+    track_path_segments = []
+
+    # 1. Bottom run (front to rear) - straight
+    bottom_length = front_x - rear_x
+    num_bottom_links = int(bottom_length / (link_length + link_gap)) + 1
+    for i in range(num_bottom_links):
+        x = front_x - i * (link_length + link_gap)
+        if x < rear_x:
+            break
+        track_path_segments.append((x, bottom_z, 'bottom'))
+
+    # 2. Rear wrap-around (semicircle around rear wheel area)
+    rear_wrap_angle = np.linspace(np.pi/2, -np.pi/2, 8)
+    for angle in rear_wrap_angle[1:-1]:  # Skip endpoints to avoid duplicates
+        x = rear_x + wheel_radius * np.cos(angle)
+        z = wheel_center_z + wheel_radius * np.sin(angle)
+        track_path_segments.append((x, z, 'rear_wrap'))
+
+    # 3. Top run (rear to front) - straight
+    num_top_links = int(bottom_length / (link_length + link_gap)) + 1
+    for i in range(num_top_links):
+        x = rear_x + i * (link_length + link_gap)
+        if x > front_x:
+            break
+        track_path_segments.append((x, top_z, 'top'))
+
+    # 4. Front wrap-around (semicircle around drive sprocket area)
+    front_wrap_angle = np.linspace(-np.pi/2, np.pi/2, 8)
+    for angle in front_wrap_angle[1:-1]:  # Skip endpoints
+        x = front_x + wheel_radius * np.cos(angle)
+        z = wheel_center_z + wheel_radius * np.sin(angle)
+        track_path_segments.append((x, z, 'front_wrap'))
+
+    # Generate track link geometry for each position
+    for x_pos, z_pos, segment_type in track_path_segments:
         for side_y in [-TRACK_CENTER_Y, TRACK_CENTER_Y]:
-            # Main track link body (ground contact pad)
-            parts.append(_box([link_length, TRACK_WIDTH, 1.2], [x_pos, side_y, 0.6]))
+            # Main track link body
+            parts.append(_box([link_length, TRACK_WIDTH, 1.2], [x_pos, side_y, z_pos]))
 
-            # Track link side rails (raised edges creating distinct look)
-            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y - TRACK_WIDTH/2 + 0.4, 0.8]))
-            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y + TRACK_WIDTH/2 - 0.4, 0.8]))
+            # Track link side rails (raised edges)
+            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y - TRACK_WIDTH/2 + 0.4, z_pos + 0.2]))
+            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y + TRACK_WIDTH/2 - 0.4, z_pos + 0.2]))
 
-            # Center guide tooth (fits between drive sprocket teeth)
-            parts.append(_box([link_length * 0.6, 1.2, 2.0], [x_pos, side_y, 2.0]))
-
-            # Connection pins (visual detail at link ends)
-            parts.append(_box([0.3, TRACK_WIDTH * 0.7, 0.8], [x_pos - link_length/2, side_y, 1.0]))
-            parts.append(_box([0.3, TRACK_WIDTH * 0.7, 0.8], [x_pos + link_length/2, side_y, 1.0]))
+            # Center guide tooth
+            parts.append(_box([link_length * 0.6, 1.2, 1.8], [x_pos, side_y, z_pos + 0.6]))
 
     # Idler wheel (rear) and drive sprocket (front)
     for side_y in [-WHEEL_CENTER_Y, WHEEL_CENTER_Y]:
