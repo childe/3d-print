@@ -30,7 +30,7 @@ SIDE_SKIRT_CENTER_Y = 18.6
 SIDE_SKIRT_THICKNESS = 2.2
 SIDE_SKIRT_INNER_Y = 17.5
 WHEEL_CENTER_Y = 21.8
-WHEEL_CENTER_Z = 5.6
+WHEEL_CENTER_Z = 8.6  # Raised with hull (3.0 + original 5.6)
 
 OUTPUT_PATH = Path("ztz99a_tank.stl")
 
@@ -101,26 +101,29 @@ def _union_meshes(meshes):
 
 
 def build_hull():
+    # Hull is raised above ground, tracks touch ground at Z=0, hull floats above
+    HULL_BOTTOM_Z = 3.0  # Hull bottom is 3mm above ground (clearance for tracks)
+
     parts = [
-        # Main hull body - lower part
-        _box([104.0, 34.0, 9.0], [0.0, 0.0, 4.5]),
+        # Main hull body - lower part (raised above ground)
+        _box([104.0, 34.0, 9.0], [0.0, 0.0, HULL_BOTTOM_Z + 4.5]),
         # Upper hull front - ZTZ-99A has large angled glacis
         # Main upper deck
-        _box([88.0, 40.0, 4.0], [-2.0, 0.0, 10.8]),
+        _box([88.0, 40.0, 4.0], [-2.0, 0.0, HULL_BOTTOM_Z + 10.8]),
         # Raised front hull section (turret ring base) - connects closely to turret
-        _box([32.0, 36.0, 6.0], [16.0, 0.0, 12.0]),
+        _box([32.0, 36.0, 6.0], [16.0, 0.0, HULL_BOTTOM_Z + 12.0]),
         # Front glacis - angled armor plate
-        _box([24.0, 34.0, 4.0], [40.0, 0.0, 11.0]),
+        _box([24.0, 34.0, 4.0], [40.0, 0.0, HULL_BOTTOM_Z + 11.0]),
         # Rear engine deck
-        _box([24.0, 28.0, 1.8], [-28.0, 0.0, 14.4]),
-        _box([18.0, 28.0, 2.0], [-36.0, 0.0, 13.7]),
+        _box([24.0, 28.0, 1.8], [-28.0, 0.0, HULL_BOTTOM_Z + 14.4]),
+        _box([18.0, 28.0, 2.0], [-36.0, 0.0, HULL_BOTTOM_Z + 13.7]),
         # Small details
         # Turret ring / turret base - creates visual connection between hull and turret
         _annulus(
             TURRET_RING_INNER_DIAMETER / 2 - 1.0,
             TURRET_RING_OUTER_DIAMETER / 2 + 1.5,
             2.5,
-            [SOCKET_CENTER_X, 0.0, 15.5],
+            [SOCKET_CENTER_X, 0.0, HULL_BOTTOM_Z + 15.5],
             sections=48,
         ),
         # Turret ring armor collar - raised ring around turret base
@@ -128,36 +131,36 @@ def build_hull():
             TURRET_RING_OUTER_DIAMETER / 2 + 0.5,
             TURRET_RING_OUTER_DIAMETER / 2 + 4.0,
             1.8,
-            [SOCKET_CENTER_X, 0.0, 16.2],
+            [SOCKET_CENTER_X, 0.0, HULL_BOTTOM_Z + 16.2],
             sections=48,
         ),
-        _box([12.0, 10.0, 1.6], [35.0, -5.0, 15.2]),
+        _box([12.0, 10.0, 1.6], [35.0, -5.0, HULL_BOTTOM_Z + 15.2]),
         # Side mudguard/lower hull walls - creates clear boundary with tracks
-        _box([100.0, 2.0, 8.0], [0.0, -17.0, 5.0]),
-        _box([100.0, 2.0, 8.0], [0.0, 17.0, 5.0]),
+        _box([100.0, 2.0, 8.0], [0.0, -17.0, HULL_BOTTOM_Z + 5.0]),
+        _box([100.0, 2.0, 8.0], [0.0, 17.0, HULL_BOTTOM_Z + 5.0]),
     ]
 
     driver_hinge_mounts = [
-        _box([1.4, 1.2, 1.6], [31.8, -6.2, 16.0]),
-        _box([1.4, 1.2, 1.6], [31.8, -3.8, 16.0]),
+        _box([1.4, 1.2, 1.6], [31.8, -6.2, HULL_BOTTOM_Z + 16.0]),
+        _box([1.4, 1.2, 1.6], [31.8, -3.8, HULL_BOTTOM_Z + 16.0]),
     ]
     driver_hinge_pin = _orient_along_y(
         trimesh.creation.cylinder(radius=0.55, height=2.0, sections=18)
     )
-    driver_hinge_pin.apply_translation([31.8, -5.0, 16.0])
+    driver_hinge_pin.apply_translation([31.8, -5.0, HULL_BOTTOM_Z + 16.0])
     parts.extend([*driver_hinge_mounts, driver_hinge_pin])
 
     engine_grilles = [
-        _box([5.0, 18.0, 1.6], [-34.0, 0.0, 15.6]),
-        _box([5.0, 18.0, 1.6], [-27.0, 0.0, 15.6]),
-        _box([5.0, 18.0, 1.6], [-20.0, 0.0, 15.6]),
+        _box([5.0, 18.0, 1.6], [-34.0, 0.0, HULL_BOTTOM_Z + 15.6]),
+        _box([5.0, 18.0, 1.6], [-27.0, 0.0, HULL_BOTTOM_Z + 15.6]),
+        _box([5.0, 18.0, 1.6], [-20.0, 0.0, HULL_BOTTOM_Z + 15.6]),
     ]
     parts.extend(engine_grilles)
 
     left_skirts = [
-        _box([24.0, SIDE_SKIRT_THICKNESS, 8.0], [28.0, -SIDE_SKIRT_CENTER_Y, 9.4]),
-        _box([26.0, SIDE_SKIRT_THICKNESS, 8.0], [0.0, -SIDE_SKIRT_CENTER_Y, 9.4]),
-        _box([24.0, SIDE_SKIRT_THICKNESS, 8.0], [-28.0, -SIDE_SKIRT_CENTER_Y, 9.4]),
+        _box([24.0, SIDE_SKIRT_THICKNESS, 8.0], [28.0, -SIDE_SKIRT_CENTER_Y, HULL_BOTTOM_Z + 9.4]),
+        _box([26.0, SIDE_SKIRT_THICKNESS, 8.0], [0.0, -SIDE_SKIRT_CENTER_Y, HULL_BOTTOM_Z + 9.4]),
+        _box([24.0, SIDE_SKIRT_THICKNESS, 8.0], [-28.0, -SIDE_SKIRT_CENTER_Y, HULL_BOTTOM_Z + 9.4]),
     ]
     parts.extend(left_skirts)
     for skirt in left_skirts:
@@ -165,8 +168,10 @@ def build_hull():
         mirrored.apply_translation([0.0, SIDE_SKIRT_CENTER_Y * 2, 0.0])
         parts.append(mirrored)
 
+    # Wheels are raised with hull, but track still touches ground
+    raised_wheel_z = HULL_BOTTOM_Z + 2.6  # ~5.6mm (was WHEEL_CENTER_Z)
     for side_centers in wheel_center_positions():
-        for x_pos, y_pos, z_pos in side_centers:
+        for x_pos, y_pos, _ in side_centers:
             side = 1.0 if y_pos > 0 else -1.0
 
             axle = _orient_along_y(
@@ -176,7 +181,7 @@ def build_hull():
                     sections=24,
                 )
             )
-            axle.apply_translation([x_pos, side * 21.5, z_pos])
+            axle.apply_translation([x_pos, side * 21.5, raised_wheel_z])
 
             cap = _orient_along_y(
                 trimesh.creation.cylinder(
@@ -185,14 +190,18 @@ def build_hull():
                     sections=24,
                 )
             )
-            cap.apply_translation([x_pos, side * 23.4, z_pos])
+            cap.apply_translation([x_pos, side * 23.4, raised_wheel_z])
             parts.extend([axle, cap])
 
     # Suspension arms - connect hull body to each axle position
+    # Wheels are raised with hull, arms connect from hull to wheel center
+    wheel_center_z_raised = HULL_BOTTOM_Z + 2.6  # Matches wheel Z position
     for side_centers in wheel_center_positions():
-        for x_pos, y_pos, z_pos in side_centers:
+        for x_pos, y_pos, _ in side_centers:
             side = 1.0 if y_pos > 0 else -1.0
-            arm = _box([3.0, 6.0, 2.0], [x_pos, side * 19.5, 4.0])
+            # Arm goes from hull body down to wheel center
+            arm_z = (HULL_BOTTOM_Z + 5.0 + wheel_center_z_raised) / 2  # Midpoint
+            arm = _box([3.0, 6.0, 3.0], [x_pos, side * 19.5, arm_z])
             parts.append(arm)
 
     # Closed loop track system wrapping around road wheels
@@ -200,11 +209,13 @@ def build_hull():
     link_length = 3.0  # Length of each track link
     link_gap = 0.6  # Gap between links (visible separation)
     wheel_radius = WHEEL_DIAMETER / 2  # 4.8mm
-    wheel_center_z = WHEEL_CENTER_Z  # 5.6mm
+
+    # Wheels are raised with hull, track still touches ground at Z=0
+    wheel_center_z = HULL_BOTTOM_Z + 2.6  # ~5.6mm if HULL_BOTTOM_Z=3.0
 
     # Calculate track path geometry
-    # Bottom run (ground contact): straight line below wheels
-    bottom_z = 0.6  # Ground clearance for track bottom
+    # Bottom run (ground contact): straight line at Z=0.6 (just above ground)
+    bottom_z = 0.6  # Track bottom touches near ground
     top_z = wheel_center_z + wheel_radius + 0.8  # Top return run height
 
     # Front and rear wheel positions for wrap-around
@@ -297,7 +308,7 @@ def build_hull():
         "side_skirt_inner_y": SIDE_SKIRT_INNER_Y,
         "track_outer_y": TRACK_CENTER_Y + TRACK_WIDTH / 2,
         "driver_hinge_pin_diameter": 1.1,
-        "driver_hinge_support_z": 16.0,
+        "driver_hinge_support_z": 16.0 + HULL_BOTTOM_Z - 3.0,
         "suspension_arm_count": 12,
         "has_idler_wheel": True,
         "has_drive_sprocket": True,
