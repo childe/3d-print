@@ -1,0 +1,112 @@
+============================================================
+3D OVERHANG AND FLOATING GEOMETRY ANALYSIS
+============================================================
+
+OVERALL MESH ANALYSIS:
+  File: ztz99a_tank.stl
+  Vertices: 7785
+  Faces: 16346
+
+CONNECTED COMPONENTS:
+  Number of separate parts: 17
+    Part 0: 743 verts, Z[0.00, 16.80]
+    Part 1: 688 verts, Z[12.00, 33.00]
+    Part 2: 375 verts, Z[17.60, 30.80]
+    Part 3: 472 verts, Z[0.80, 10.40]
+    Part 4: 472 verts, Z[0.80, 10.40]
+    Part 5: 472 verts, Z[0.80, 10.40]
+    Part 6: 472 verts, Z[0.80, 10.40]
+    Part 7: 472 verts, Z[0.80, 10.40]
+    Part 8: 472 verts, Z[0.80, 10.40]
+    Part 9: 472 verts, Z[0.80, 10.40]
+    Part 10: 472 verts, Z[0.80, 10.40]
+    Part 11: 472 verts, Z[0.80, 10.40]
+    Part 12: 472 verts, Z[0.80, 10.40]
+    Part 13: 472 verts, Z[0.80, 10.40]
+    Part 14: 472 verts, Z[0.80, 10.40]
+    Part 15: 158 verts, Z[14.80, 17.20]
+    Part 16: 169 verts, Z[30.60, 33.00]
+
+OVERHANG ANALYSIS (45° threshold):
+  Total overhang faces: 11497 (70.3%)
+  Max overhang angle: 90.0°
+  ⚠️  EXTREME overhangs (>60.0°): 10293 faces
+      Face 0: angle=90.0°, center=(-48.7, -17.0, 2.3)
+      Face 1: angle=90.0°, center=(-50.3, -17.0, 5.3)
+      Face 2: angle=90.0°, center=(-48.3, -17.0, 8.3)
+      Face 4: angle=90.0°, center=(-52.0, -5.7, 6.0)
+      Face 5: angle=90.0°, center=(-17.0, -17.0, 8.2)
+
+PER-COMPONENT OVERHANG DETAILS:
+  Part 0:
+    Overhang faces: 745 (49.5%)
+    Max overhang angle: 90.0°
+  Part 1:
+    Overhang faces: 556 (40.3%)
+    Max overhang angle: 90.0°
+  Part 2:
+    Overhang faces: 534 (70.8%)
+    Max overhang angle: 90.0°
+  Part 3:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 4:
+    Overhang faces: 768 (76.5%)
+    Max overhang angle: 90.0°
+  Part 5:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 6:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 7:
+    Overhang faces: 768 (76.5%)
+    Max overhang angle: 90.0°
+  Part 8:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 9:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 10:
+    Overhang faces: 768 (76.5%)
+    Max overhang angle: 90.0°
+  Part 11:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 12:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 13:
+    Overhang faces: 768 (76.5%)
+    Max overhang angle: 90.0°
+  Part 14:
+    Overhang faces: 772 (76.9%)
+    Max overhang angle: 90.0°
+  Part 15:
+    Overhang faces: 194 (60.6%)
+    Max overhang angle: 90.0°
+  Part 16:
+    Overhang faces: 204 (60.4%)
+    Max overhang angle: 90.0°
+
+============================================================
+RECOMMENDATIONS:
+  • If overhang > 50°: Add support or redesign
+  • If extreme overhangs exist: Likely source of warnings
+  • Check Bambu Studio with 'Arachne' wall generator
+============================================================
+Loading mesh...
+============================================================
+DETAILED FLOATING GEOMETRY DETECTION
+============================================================
+
+
+Layer-by-layer analysis (step=0.2mm):
+
+✅ No obvious floating layers detected
+
+============================================================
+SUMMARY:
+No critical floating geometry issues detected!
+============================================================

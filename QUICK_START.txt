@@ -1,0 +1,117 @@
+╔════════════════════════════════════════════════════════════════╗
+║        坦克模型浮空检测工具 - 快速参考                          ║
+╚════════════════════════════════════════════════════════════════╝
+
+📍 文件位置: /Users/jialiu/Projects/3d-print/
+
+📚 可用工具:
+  ✓ run_analysis.sh         → 一键运行所有分析（推荐！）
+  ✓ detect_overhangs.py     → 悬臂角度分析
+  ✓ detect_floating.py      → 浮空几何检测
+  ✓ HOW_TO_USE_TOOLS.md     → 详细使用指南
+  ✓ OVERHANG_ANALYSIS.md    → 分析报告模板
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🚀 最简单的用法（一键启动）:
+
+  cd /Users/jialiu/Projects/3d-print
+  ./run_analysis.sh
+
+  ✓ 自动生成最新STL
+  ✓ 运行所有检测
+  ✓ 保存报告到analysis_report.txt
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+🔧 单独运行工具:
+
+  # 方式1: 直接运行
+  python3 detect_overhangs.py
+  python3 detect_floating.py
+
+  # 方式2: 保存结果
+  python3 detect_overhangs.py > report.txt
+  python3 detect_floating.py >> report.txt
+  cat report.txt
+
+  # 方式3: 查看已保存的报告
+  cat analysis_report.txt
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📖 理解输出:
+
+  detect_overhangs.py 输出:
+  ├─ CONNECTED COMPONENTS: 显示所有部件（17个）✓
+  ├─ OVERHANG ANALYSIS: 显示悬臂面数和最大角度
+  └─ PER-COMPONENT: 每个部件的悬臂统计
+
+  detect_floating.py 输出:
+  └─ "No obvious floating layers detected" ✅
+     → 模型可以打印，在拓竹调整设置
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+💡 根据结果采取行动:
+
+  如果输出: "✅ No critical floating geometry issues detected"
+  ➜ 在拓竹中:
+    1. 设置 → 选择 Arachne 壁生成器
+    2. 启用"为悬臂减速"
+    3. 使用 Tree 支撑
+
+  如果输出: "Found floating geometry at Z=XX"
+  ➜ 需要修改模型:
+    1. 编辑 ztz99a_tank.py
+    2. 在那个Z高度添加支撑
+    3. 重新运行 python3 ztz99a_tank.py
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+⚠️  常见问题:
+
+  Q: 为什么显示"76% overhangs on wheels"?
+  A: 轮子是圆环,侧面都是垂直的(90°),这是正常的!
+
+  Q: 如果没有浮空,为什么拓竹还警告?
+  A: 拓竹警告的是悬臂(overhang),不是浮空(floating)
+     这是两个不同的概念,在拓竹中调整壁生成器即可
+
+  Q: 90.0°是什么意思?
+  A: 垂直的面(完全垂直于构建平台)
+     FDM可以打印这样的面,不需要修改
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+📞 需要更多帮助?
+
+  查看完整指南:
+  cat HOW_TO_USE_TOOLS.md
+
+  查看最新分析:
+  cat analysis_report.txt
+
+  重新生成STL模型:
+  python3 ztz99a_tank.py
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✨ 快速命令速查:
+
+  # 一键运行
+  ./run_analysis.sh
+
+  # 快速检查浮空
+  python3 detect_floating.py
+
+  # 快速检查悬臂
+  python3 detect_overhangs.py
+
+  # 重新生成STL
+  python3 ztz99a_tank.py && ./run_analysis.sh
+
+  # 查看最新报告
+  tail -50 analysis_report.txt
+
+╚════════════════════════════════════════════════════════════════╝

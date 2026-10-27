@@ -204,85 +204,148 @@ def build_hull():
             arm = _box([3.0, 6.0, 3.0], [x_pos, side * 19.5, arm_z])
             parts.append(arm)
 
-    # Closed loop track system wrapping around road wheels
-    # Track parameters
-    link_length = 3.0  # Length of each track link
-    link_gap = 0.6  # Gap between links (visible separation)
-    wheel_radius = WHEEL_DIAMETER / 2  # 4.8mm
+    # Connected track belt design - continuous loop with visible link segments
+    # Uses a continuous base belt with raised segments to create link appearance
+    track_width = TRACK_WIDTH
+    wheel_radius = WHEEL_DIAMETER / 2
+    wheel_center_z = HULL_BOTTOM_Z + 2.6
 
-    # Wheels are raised with hull, track still touches ground at Z=0
-    wheel_center_z = HULL_BOTTOM_Z + 2.6  # ~5.6mm if HULL_BOTTOM_Z=3.0
+    # Track geometry
+    bottom_z = 0.6  # Ground contact
+    top_z = wheel_center_z + wheel_radius + 0.8
 
-    # Calculate track path geometry
-    # Bottom run (ground contact): straight line at Z=0.6 (just above ground)
-    bottom_z = 0.6  # Track bottom touches near ground
-    top_z = wheel_center_z + wheel_radius + 0.8  # Top return run height
-
-    # Front and rear wheel positions for wrap-around
+    # Track positions
     wheel_x_positions = np.linspace(-36.0, 36.0, WHEEL_COUNT_PER_SIDE)
-    front_x = wheel_x_positions[-1] + 6.0  # Front of track (beyond front wheel)
-    rear_x = wheel_x_positions[0] - 6.0   # Rear of track (beyond rear wheel)
+    front_x = wheel_x_positions[-1] + 6.0
+    rear_x = wheel_x_positions[0] - 6.0
+    sprocket_radius = 4.5  # Larger radius for drive sprocket/idler
 
-    # Generate track links along the path
-    track_path_segments = []
+    for side_y in [-TRACK_CENTER_Y, TRACK_CENTER_Y]:
+        # Build a continuous belt mesh using extrusion along a path
+        # The path forms a closed loop around the wheels
 
-    # 1. Bottom run (front to rear) - straight
-    bottom_length = front_x - rear_x
-    num_bottom_links = int(bottom_length / (link_length + link_gap)) + 1
-    for i in range(num_bottom_links):
-        x = front_x - i * (link_length + link_gap)
-        if x < rear_x:
-            break
-        track_path_segments.append((x, bottom_z, 'bottom'))
+        # Generate path points for the closed track loop
+        path_points = []
 
-    # 2. Rear wrap-around (semicircle around rear wheel area)
-    rear_wrap_angle = np.linspace(np.pi/2, -np.pi/2, 8)
-    for angle in rear_wrap_angle[1:-1]:  # Skip endpoints to avoid duplicates
-        x = rear_x + wheel_radius * np.cos(angle)
-        z = wheel_center_z + wheel_radius * np.sin(angle)
-        track_path_segments.append((x, z, 'rear_wrap'))
+        # Bottom run (left to right)
+        bottom_steps = 20
+        for i in range(bottom_steps):
+            t = i / (bottom_steps - 1)
+            x = rear_x + t * (front_x - rear_x)
+            path_points.append([x, side_y, bottom_z])
 
-    # 3. Top run (rear to front) - straight
-    num_top_links = int(bottom_length / (link_length + link_gap)) + 1
-    for i in range(num_top_links):
-        x = rear_x + i * (link_length + link_gap)
-        if x > front_x:
-            break
-        track_path_segments.append((x, top_z, 'top'))
+        # Front arc (around drive sprocket)
+        arc_center_x = front_x
+        arc_center_z = wheel_center_z
+        arc_steps = 10
+        for i in range(1, arc_steps):  # Skip first to avoid duplicate
+            angle = -np.pi/2 + (np.pi * i / arc_steps)
+            x = arc_center_x + sprocket_radius * np.cos(angle)
+            z = arc_center_z + sprocket_radius * np.sin(angle)
+            path_points.append([x, side_y, z])
 
-    # 4. Front wrap-around (semicircle around drive sprocket area)
-    front_wrap_angle = np.linspace(-np.pi/2, np.pi/2, 8)
-    for angle in front_wrap_angle[1:-1]:  # Skip endpoints
-        x = front_x + wheel_radius * np.cos(angle)
-        z = wheel_center_z + wheel_radius * np.sin(angle)
-        track_path_segments.append((x, z, 'front_wrap'))
+        # Top run (right to left)
+        top_steps = 20
+        for i in range(1, top_steps):  # Skip first to avoid duplicate
+            t = i / (top_steps - 1)
+            x = front_x - t * (front_x - rear_x)
+            path_points.append([x, side_y, top_z])
 
-    # Generate track link geometry for each position
-    for x_pos, z_pos, segment_type in track_path_segments:
-        for side_y in [-TRACK_CENTER_Y, TRACK_CENTER_Y]:
-            # Main track link body
-            parts.append(_box([link_length, TRACK_WIDTH, 1.2], [x_pos, side_y, z_pos]))
+        # Rear arc (around idler wheel)
+        arc_center_x = rear_x
+        for i in range(1, arc_steps):  # Skip first to avoid duplicate
+            angle = np.pi/2 + (np.pi * i / arc_steps)
+            x = arc_center_x + sprocket_radius * np.cos(angle)
+            z = arc_center_z + sprocket_radius * np.sin(angle)
+            path_points.append([x, side_y, z])
 
-            # Track link side rails (raised edges)
-            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y - TRACK_WIDTH/2 + 0.4, z_pos + 0.2]))
-            parts.append(_box([link_length, 0.8, 1.6], [x_pos, side_y + TRACK_WIDTH/2 - 0.4, z_pos + 0.2]))
+        # Create a continuous belt mesh by sweeping a cross-section along the path
+        # Use a simple box cross-section for the belt
+        belt_width = track_width
+        belt_thickness = 1.0
 
-            # Center guide tooth
-            parts.append(_box([link_length * 0.6, 1.2, 1.8], [x_pos, side_y, z_pos + 0.6]))
+        # Build the belt mesh from segments
+        belt_segments = []
+        for i in range(len(path_points) - 1):
+            p1 = np.array(path_points[i])
+            p2 = np.array(path_points[i + 1])
 
-    # Idler wheel (rear) and drive sprocket (front)
+            # Create a segment box between these two points
+            mid = (p1 + p2) / 2
+            length = np.linalg.norm(p2 - p1)
+
+            if length > 0.001:  # Avoid zero-length segments
+                # Create segment with the belt profile
+                # Main belt body
+                segment = _box([length, belt_width, belt_thickness], mid + np.array([0, 0, belt_thickness/2]))
+                belt_segments.append(segment)
+
+        # Add raised link segments at intervals to create the "track link" appearance
+        link_length = 2.8
+        link_spacing = 3.0
+        total_path_length = sum(np.linalg.norm(np.array(path_points[i+1]) - np.array(path_points[i])) for i in range(len(path_points)-1))
+        num_links = int(total_path_length / link_spacing)
+
+        for link_idx in range(num_links):
+            # Find position along the path for this link
+            target_dist = link_idx * link_spacing
+            current_dist = 0
+            link_pos = None
+
+            for i in range(len(path_points) - 1):
+                p1 = np.array(path_points[i])
+                p2 = np.array(path_points[i + 1])
+                seg_length = np.linalg.norm(p2 - p1)
+
+                if current_dist + seg_length >= target_dist:
+                    # Link is on this segment
+                    t = (target_dist - current_dist) / seg_length if seg_length > 0 else 0
+                    link_pos = p1 + t * (p2 - p1)
+                    break
+
+                current_dist += seg_length
+
+            if link_pos is not None:
+                # Create raised track link segment
+                link_segment = _box([link_length, belt_width, 1.4], link_pos + np.array([0, 0, 1.0]))
+                belt_segments.append(link_segment)
+                # Add side rails
+                rail_offset = belt_width/2 - 0.3
+                left_rail = _box([link_length, 0.6, 1.8], link_pos + np.array([0, -rail_offset, 1.2]))
+                right_rail = _box([link_length, 0.6, 1.8], link_pos + np.array([0, rail_offset, 1.2]))
+                belt_segments.extend([left_rail, right_rail])
+
+        # Union all belt segments into one connected track mesh
+        if belt_segments:
+            connected_track = _union_meshes(belt_segments)
+            parts.append(connected_track)
+
+    # Idler wheel (rear) and drive sprocket (front) with mounting arms
     for side_y in [-WHEEL_CENTER_Y, WHEEL_CENTER_Y]:
+        # Drive sprocket at front
         sprocket = _orient_along_y(
             trimesh.creation.cylinder(radius=4.0, height=4.2, sections=24)
         )
         sprocket.apply_translation([42.0, side_y, 6.0])
         parts.append(sprocket)
 
+        # Mounting arm connecting sprocket to hull - extends from hull side to wheel
+        # Hull side is at y=side_y (track center), wheel is at y=side_y (same y)
+        # Arm needs to connect at X=42, from Z=6 up to hull at Z~12
+        # Also need to ensure connection to the track belt at Y=side_y
+        sprocket_arm = _box([3.0, 6.0, 8.0], [42.0, side_y, 10.0])
+        parts.append(sprocket_arm)
+
+        # Idler wheel at rear
         idler = _orient_along_y(
             trimesh.creation.cylinder(radius=4.0, height=4.2, sections=24)
         )
         idler.apply_translation([-42.0, side_y, 6.0])
         parts.append(idler)
+
+        # Mounting arm connecting idler to hull
+        idler_arm = _box([3.0, 6.0, 8.0], [-42.0, side_y, 10.0])
+        parts.append(idler_arm)
 
     # Return rollers on top of track runs
     track_guides = []
@@ -354,6 +417,12 @@ def build_wheels():
         wheel = _orient_along_y(base_wheel)
         wheel.apply_translation([x_pos, y_pos, z_pos])
         wheels.append(wheel)
+
+        # Add mounting arm connecting wheel to hull
+        # Arm extends from hull side skirt to wheel center
+        arm = _box([AXLE_DIAMETER + 1.0, WHEEL_THICKNESS + 2.0, 6.0],
+                   [x_pos, y_pos * 0.85, z_pos + 2.0])
+        wheels.append(arm)
 
     return wheels, {
         "diameter": WHEEL_DIAMETER,

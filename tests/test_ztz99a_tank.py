@@ -87,7 +87,7 @@ def test_v2_turret_shell_has_wedge_form_and_launcher_details():
     assert metadata["rotation_peg_diameter"] < metadata["rotation_ring_diameter"]
     assert metadata["gun_cradle_width"] >= 7.0
     assert metadata["gun_cradle_height"] >= 6.0
-    assert round(metadata["top_z"], 1) == 33.0
+    assert round(metadata["top_z"], 1) == 36.0
 
 
 def test_v2_assembly_supports_lower_mantlet_opening():
