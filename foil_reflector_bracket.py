@@ -17,6 +17,7 @@ THREAD_MAJOR = 12.0  # 螺纹大径
 THREAD_PITCH = 2.5  # 螺距
 THREAD_DEPTH_RATIO = 0.6  # 牙深 = 0.6 × 螺距
 THREAD_CLEARANCE = 0.3  # 内螺纹径向间隙
+ROOF_HALF_ANGLE = 70.0  # 水平螺纹孔顶部去牙的半角（两侧各 70°，留下 220° 的牙）
 
 # ===== 端面齿盘 =====
 GEAR_TEETH = 36  # 每 10° 一齿
@@ -89,14 +90,33 @@ def make_thread_rod(length, major_d=THREAD_MAJOR, pitch=THREAD_PITCH):
     )
 
 
-def make_thread_hole_cutter(length):
-    """挖内螺纹用的刀具：外螺纹径向放大 THREAD_CLEARANCE"""
-    return _threaded_cylinder(
-        length,
-        THREAD_MAJOR / 2 + THREAD_CLEARANCE,
-        THREAD_DEPTH_RATIO * THREAD_PITCH,
-        THREAD_PITCH,
+def make_thread_hole_cutter(length, roof_dir=None):
+    """挖内螺纹用的刀具：外螺纹径向放大 THREAD_CLEARANCE。
+
+    roof_dir：孔水平打印时，刀具局部 xy 平面里朝打印“上方”的方向。
+    给出时在孔顶加泪滴形屋顶，去掉顶部 2×ROOF_HALF_ANGLE 的牙，避免牙尖悬空（浮空区域）。
+    """
+    r = THREAD_MAJOR / 2 + THREAD_CLEARANCE
+    cutter = _threaded_cylinder(
+        length, r, THREAD_DEPTH_RATIO * THREAD_PITCH, THREAD_PITCH
     )
+    if roof_dir is None:
+        return cutter
+    from shapely.geometry import Polygon
+
+    u = np.array(roof_dir, float) / np.linalg.norm(roof_dir)
+    v = np.array([-u[1], u[0]])
+    # 轮廓：±ROOF_HALF_ANGLE 的整扇形 ∪ 45° 切线尖顶（标准泪滴孔，尖顶在 r·√2）
+    half = np.radians(ROOF_HALF_ANGLE)
+
+    def at(a):
+        return r * (np.cos(a) * u + np.sin(a) * v)
+
+    arc = [at(a) for a in np.linspace(half, np.pi / 4, 12)]
+    arc2 = [at(-a) for a in np.linspace(np.pi / 4, half, 12)]
+    roof = Polygon([(0, 0)] + arc + [r * np.sqrt(2) * u] + arc2)
+    roof = trimesh.creation.extrude_polygon(roof, length)
+    return trimesh.boolean.union([cutter, roof])
 
 
 def make_face_gear(
@@ -235,7 +255,8 @@ def build_yaw_block():
         radius=CLEAR_HOLE_D / 2, height=YAW_BASE_H * 3, sections=64
     )
     # 沿 x 内螺纹孔（俯仰螺丝）
-    cutter = make_thread_hole_cutter(TAB_THICK + TOOTH_HEIGHT + 4)
+    # 侧放打印时局部 +y 朝上
+    cutter = make_thread_hole_cutter(TAB_THICK + TOOTH_HEIGHT + 4, roof_dir=(0, 1))
     cutter.apply_transform(_X_TO_Z)
     cutter.apply_translation([YAW_TAB_X0 - 2, 0, TILT_AXIS_Z])
     return trimesh.boolean.difference([block, hole, cutter])
@@ -349,13 +370,16 @@ def build_hook(bar_thickness=BAR_THICKNESS):
     gear.apply_translation([0, axis_y, SHELF_TOP])
     hook = trimesh.boolean.union([hook, gear])
     # 转向螺丝：竖直盲孔内螺纹
-    yaw_cutter = make_thread_hole_cutter(YAW_HOLE_DEPTH + TOOTH_HEIGHT + 2)
+    # 侧放打印时局部 +x 朝上（两个螺纹孔都是）
+    yaw_cutter = make_thread_hole_cutter(
+        YAW_HOLE_DEPTH + TOOTH_HEIGHT + 2, roof_dir=(1, 0)
+    )
     yaw_cutter.apply_translation(
         [0, axis_y, SHELF_TOP + TOOTH_HEIGHT + 1 - yaw_cutter.bounds[1][2]]
     )
     # 顶紧螺丝：水平贯穿斜撑，沿 +y 方向（从外侧拧入）
     clamp_len = _clamp_hole_len(g)
-    clamp_cutter = make_thread_hole_cutter(clamp_len)
+    clamp_cutter = make_thread_hole_cutter(clamp_len, roof_dir=(1, 0))
     clamp_cutter.apply_transform(
         trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
     )  # +z → -y

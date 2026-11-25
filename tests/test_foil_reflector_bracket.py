@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 import trimesh
+from shapely.ops import unary_union
 
 BAR_THICKNESS_NOMINAL = 55.0
 
@@ -212,3 +213,24 @@ def test_clamp_tolerates_measurement_error(error):
     assert hook.intersection(bar).volume < 1e-3
     assert hook.intersection(screw).volume < 1e-3
     assert screw.bounds[0][1] <= BAR_THICKNESS_NOMINAL + error + 1e-6
+
+
+def _floating_islands(m, layer=0.2):
+    """逐层切片，找“下面一层完全没有材料”的新区域（切片软件报的浮空区域）"""
+    found, prev = [], None
+    for z in np.arange(layer / 2, m.bounds[1][2], layer):
+        s = m.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+        polys = [] if s is None else list(s.to_2D(to_2D=np.eye(4))[0].polygons_full)
+        if prev is not None:
+            found += [
+                (round(float(z), 2), round(p.area, 3))
+                for p in polys
+                if p.area > 0.005 and p.intersection(prev).area < 1e-4
+            ]
+        prev = unary_union(polys)
+    return found
+
+
+def test_print_parts_have_no_floating_islands():
+    for name, part in print_parts().items():
+        assert _floating_islands(part) == [], name
