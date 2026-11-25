@@ -10,7 +10,7 @@ import numpy as np
 import trimesh
 
 # ===== 用户参数 =====
-BAR_THICKNESS = 6.0  # 扁铁厚度（待用户测量）
+BAR_THICKNESS = 55.0  # 栏杆横杆（方钢）前后厚度，用户实测 5.5 cm
 
 # ===== 打印螺纹 =====
 THREAD_MAJOR = 12.0  # 螺纹大径

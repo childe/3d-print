@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import trimesh
 
-BAR_THICKNESS_NOMINAL = 6.0
+BAR_THICKNESS_NOMINAL = 55.0
 
 from foil_reflector_bracket import (
     GEAR_ENGAGE,
@@ -95,7 +95,7 @@ def test_tilt_gears_mesh_every_10_degrees(tilt, meshes):
     assert (overlap < 1.0) if meshes else (overlap > 20.0)
 
 
-@pytest.mark.parametrize("t", [3.0, 6.0, 12.0])
+@pytest.mark.parametrize("t", [3.0, 6.0, 12.0, 55.0])
 def test_hook_follows_bar_thickness(t):
     hook = build_hook(t)
     assert hook.is_watertight
