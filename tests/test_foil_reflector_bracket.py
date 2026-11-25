@@ -3,9 +3,12 @@ import pytest
 import trimesh
 
 from foil_reflector_bracket import (
+    CLAMP_SHANK,
+    CLAMP_Z,
     KNOB_H,
     TILT_AXIS_Z,
     TOOTH_HEIGHT,
+    build_hook,
     build_tray,
     build_yaw_block,
     make_face_gear,
@@ -80,3 +83,24 @@ def test_tilt_gears_mesh_every_10_degrees(tilt, meshes):
     )
     overlap = yaw.intersection(tray).volume
     assert (overlap < 1.0) if meshes else (overlap > 20.0)
+
+
+@pytest.mark.parametrize("t", [3.0, 6.0, 12.0])
+def test_hook_follows_bar_thickness(t):
+    hook = build_hook(t)
+    assert hook.is_watertight
+    assert max(hook.extents) <= 180
+    bar = trimesh.creation.box(extents=[50, t, 40])
+    bar.apply_translation([0, t / 2, -20])
+    assert hook.intersection(bar).volume < 1e-3  # 扁铁放得进开口
+
+
+@pytest.mark.parametrize("t", [3.0, 12.0])
+def test_clamp_screw_reaches_bar_without_hitting_hook(t):
+    hook = build_hook(t)
+    screw = make_knob_screw(CLAMP_SHANK)
+    screw.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+    )  # 旋钮朝外 (+y)，螺丝尖朝扁铁
+    screw.apply_translation([0, t - screw.bounds[0][1], CLAMP_Z])
+    assert hook.intersection(screw).volume < 1e-3

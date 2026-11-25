@@ -237,6 +237,80 @@ def build_tray():
     return trimesh.boolean.difference([tray, hole])
 
 
+# ===== 挂钩 =====
+GAP_CLEARANCE = 1.0  # 开口比扁铁厚出的余量
+HOOK_WIDTH = 60.0  # 沿扁铁方向的宽度
+HOOK_WALL = 6.0
+HOOK_LEG = 50.0  # 腿向下长度
+SHELF_TOP = 6.0  # 平台顶面高度（扁铁顶面 z=0）
+SHELF_THICK = 15.0
+YAW_HOLE_DEPTH = 15.0
+CLAMP_Z = -33.0  # 顶紧螺丝高度（旋钮上沿要避开平台底面）
+
+
+def YAW_AXIS_Y(bar_thickness=BAR_THICKNESS):
+    """转向轴到扁铁后表面的距离"""
+    return bar_thickness + GAP_CLEARANCE + 25.0
+
+
+def _brace_y(gap, z):
+    """45° 斜撑外表面在高度 z 处的 y"""
+    return gap + HOOK_WALL + (z + HOOK_LEG)
+
+
+# 顶紧螺丝长度：旋钮上沿刚好离开斜撑 1 mm 时，螺丝尖顶到扁铁前表面（与扁铁厚度无关）
+CLAMP_SHANK = _brace_y(0, CLAMP_Z + KNOB_D / 2) + 1 + GAP_CLEARANCE
+
+
+def build_hook(bar_thickness=BAR_THICKNESS):
+    """倒 U 挂钩：扁铁顶面 z=0、后表面 y=0，沿 x 挤出；前侧平台带转向齿盘"""
+    from shapely.geometry import Polygon
+
+    g = bar_thickness + GAP_CLEARANCE
+    w = HOOK_WALL
+    shelf_bot = SHELF_TOP - SHELF_THICK
+    shelf_end = g + 50.0
+    # 45° 斜撑：从前腿底部到平台底面
+    brace_top_y = _brace_y(g, shelf_bot)
+    profile = Polygon(
+        [
+            (-w, -HOOK_LEG),
+            (0, -HOOK_LEG),
+            (0, 0),
+            (g, 0),
+            (g, -HOOK_LEG),
+            (g + w, -HOOK_LEG),
+            (brace_top_y, shelf_bot),
+            (shelf_end, shelf_bot),
+            (shelf_end, SHELF_TOP),
+            (-w, SHELF_TOP),
+        ]
+    )
+    hook = trimesh.creation.extrude_polygon(profile, HOOK_WIDTH)
+    # 轮廓 (y, z) + 挤出方向 → 装配坐标 (x, y, z)
+    hook.apply_transform(
+        np.array([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    hook.apply_translation([-HOOK_WIDTH / 2, 0, 0])
+    axis_y = YAW_AXIS_Y(bar_thickness)
+    gear = make_face_gear()
+    gear.apply_translation([0, axis_y, SHELF_TOP])
+    hook = trimesh.boolean.union([hook, gear])
+    # 转向螺丝：竖直盲孔内螺纹
+    yaw_cutter = make_thread_hole_cutter(YAW_HOLE_DEPTH + TOOTH_HEIGHT + 2)
+    yaw_cutter.apply_translation(
+        [0, axis_y, SHELF_TOP + TOOTH_HEIGHT + 1 - yaw_cutter.bounds[1][2]]
+    )
+    # 顶紧螺丝：水平贯穿斜撑，沿 +y 方向（从外侧拧入）
+    clamp_len = _brace_y(g, CLAMP_Z + THREAD_MAJOR / 2) - g + 4
+    clamp_cutter = make_thread_hole_cutter(clamp_len)
+    clamp_cutter.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+    )  # +z → -y
+    clamp_cutter.apply_translation([0, g + clamp_len - 2, CLAMP_Z])
+    return trimesh.boolean.difference([hook, yaw_cutter, clamp_cutter])
+
+
 def main():
     pass
 
