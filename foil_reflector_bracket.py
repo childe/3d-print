@@ -20,10 +20,10 @@ THREAD_CLEARANCE = 0.3  # 内螺纹径向间隙
 
 # ===== 端面齿盘 =====
 GEAR_TEETH = 36  # 每 10° 一齿
-GEAR_R_IN = 8.0
+GEAR_R_IN = 11.0  # 内圈齿距 ≥ 1.9 mm，0.4 喷嘴打得出
 GEAR_R_OUT = 19.0
-TOOTH_HEIGHT = 1.6
-TOOTH_TIP_FLAT = 0.3  # 齿尖削平宽度
+TOOTH_HEIGHT = 2.6  # 外圈齿高；齿高与半径成正比（Hirth 齿），各半径齿面角相同
+TOOTH_TIP_FRAC = 0.06  # 齿尖/齿谷平台各占齿距的比例
 
 # ===== 旋钮 =====
 KNOB_D = 32.0
@@ -102,35 +102,70 @@ def make_thread_hole_cutter(length):
 def make_face_gear(
     r_in=GEAR_R_IN, r_out=GEAR_R_OUT, teeth=GEAR_TEETH, height=TOOTH_HEIGHT
 ):
-    """朝 +z 的径向 V 齿环，齿位于 z∈[0, height]，下方带 1 mm 底环便于与零件合并"""
+    """朝 +z 的 Hirth 端面齿环：外圈齿谷在 z=0、齿尖在 z=height。
+
+    齿尖线和齿谷线都指向轴线上 z=height/2 的一点，齿高与半径成正比，
+    所以每个半径的齿形相似、齿面角一致；两片翻转相对、错开半齿即可啮合。
+    下方带 1 mm 底座便于与零件合并。
+    """
     step = 2 * np.pi / teeth
-    tip_half = {r: TOOTH_TIP_FLAT / 2 / r for r in (r_in, r_out)}
-    pad = np.radians(0.5)  # 相邻齿底部略重叠，保证合并后流形
-    parts = [trimesh.creation.annulus(r_in, r_out, height=1.0, sections=teeth * 4)]
-    parts[0].apply_translation([0, 0, -0.5])
+    flat = TOOTH_TIP_FRAC * step / 2  # 齿尖/齿谷平台半角
+    z_pitch = height / 2
+
+    def z_at(r, sign):
+        return z_pitch + sign * height / 2 * r / r_out
+
+    eps = np.radians(0.2)  # 相邻齿在齿谷平台处略重叠，保证合并后流形
+    parts = []
     for i in range(teeth):
-        a0, a1 = i * step - pad, (i + 1) * step + pad
+        a0, a1 = i * step, (i + 1) * step
         am = (i + 0.5) * step
-        pts = []
-        for r in (r_in, r_out):
-            for a in (a0, a1):
-                pts.append([r * np.cos(a), r * np.sin(a), 0.0])
-            for a in (am - tip_half[r], am + tip_half[r]):
-                pts.append([r * np.cos(a), r * np.sin(a), height])
-        parts.append(trimesh.convex.convex_hull(np.array(pts)))
+
+        def section(r):
+            # 齿形截面（角度, z），逆时针；齿谷平台边缘与对面齿尖平台等宽才能贴合
+            zv, zt = z_at(r, -1), z_at(r, +1)
+            pts = [
+                (a0 - eps, -1.0),
+                (a1 + eps, -1.0),
+                (a1 + eps, zv),
+                (a1 - flat, zv),
+                (am + flat, zt),
+                (am - flat, zt),
+                (a0 + flat, zv),
+                (a0 - eps, zv),
+            ]
+            return [[r * np.cos(a), r * np.sin(a), z] for a, z in pts]
+
+        parts.append(_loft(section(r_in), section(r_out)))
     return trimesh.boolean.union(parts)
 
 
-def make_knob_screw(shank_length):
+def _loft(inner, outer):
+    """两个顶点一一对应的凸多边形之间的直纹实体"""
+    n = len(inner)
+    verts = np.array(inner + outer)
+    faces = []
+    for j in range(n):
+        k = (j + 1) % n
+        faces += [[j, k, n + k], [j, n + k, n + j]]
+    for j in range(1, n - 1):
+        faces.append([0, j + 1, j])
+        faces.append([n, n + j, n + j + 1])
+    mesh = trimesh.Trimesh(verts, np.array(faces), process=True)
+    mesh.fix_normals()
+    return mesh
+
+
+def make_knob_screw(shank_length, knob_d=KNOB_D):
     """旋钮螺丝：旋钮头在下（z∈[0, KNOB_H]），螺纹杆向 +z 伸出 shank_length"""
-    knob = trimesh.creation.cylinder(radius=KNOB_D / 2, height=KNOB_H, sections=96)
+    knob = trimesh.creation.cylinder(radius=knob_d / 2, height=KNOB_H, sections=96)
     knob.apply_translation([0, 0, KNOB_H / 2])
     grips = []
     for i in range(KNOB_GRIPS):
         a = 2 * np.pi * i / KNOB_GRIPS
         g = trimesh.creation.cylinder(radius=3.0, height=KNOB_H + 2, sections=32)
         g.apply_translation(
-            [KNOB_D / 2 * np.cos(a), KNOB_D / 2 * np.sin(a), KNOB_H / 2]
+            [knob_d / 2 * np.cos(a), knob_d / 2 * np.sin(a), KNOB_H / 2]
         )
         grips.append(g)
     knob = trimesh.boolean.difference([knob, trimesh.boolean.union(grips)])
@@ -147,7 +182,7 @@ YAW_TAB_X0 = 22.0  # 转向块耳板起点（x）
 TAB_THICK = 14.0
 TAB_RADIUS = 20.0  # 耳板圆头半径
 TILT_AXIS_Z = 78.0  # 俯仰轴高度（相对转向块底面）；45° 俯仰时 30×30 板的低边要高过扁铁
-GEAR_ENGAGE = 2 * TOOTH_HEIGHT - 0.3  # 啮合时两齿盘基面距离（齿尖留 0.3 间隙）
+GEAR_ENGAGE = TOOTH_HEIGHT + 0.15  # 啮合时两齿盘安装面距离（齿面留 0.15 轴向间隙）
 TILT_FACE_X = YAW_TAB_X0 + TAB_THICK + GEAR_ENGAGE  # 托盘耳板齿盘基面
 TRAY_HEIGHT = 32.0  # 俯仰轴到托盘板底
 TRAY_SPAN = 150.0
@@ -187,7 +222,7 @@ def build_yaw_block():
     # 耳板：矩形 + 绕俯仰轴的圆头
     tab = trimesh.boolean.union(
         [
-            _box(YAW_TAB_X0, x1, -TAB_RADIUS, TAB_RADIUS, 1.0, TILT_AXIS_Z),
+            _box(YAW_TAB_X0, x1, -TAB_RADIUS, TAB_RADIUS, TOOTH_HEIGHT, TILT_AXIS_Z),
             _x_cylinder(TAB_RADIUS, YAW_TAB_X0, x1, TILT_AXIS_Z),
         ]
     )
@@ -242,7 +277,9 @@ def build_tray():
 
 
 # ===== 挂钩 =====
-GAP_CLEARANCE = 1.0  # 开口比扁铁厚出的余量
+GAP_CLEARANCE = 2.0  # 开口比扁铁厚出的余量：实测厚度偏厚 2 mm 内仍放得进
+CLAMP_TOLERANCE = 2.0  # 实测厚度偏薄 2 mm 内，顶紧螺丝仍够得着
+CLAMP_KNOB_D = 22.0  # 顶紧旋钮小一号，斜撑下留出更多行程
 HOOK_WIDTH = 60.0  # 沿扁铁方向的宽度
 HOOK_WALL = 6.0
 HOOK_LEG = 50.0  # 腿向下长度
@@ -262,8 +299,19 @@ def _brace_y(gap, z):
     return gap + HOOK_WALL + (z + HOOK_LEG)
 
 
-# 顶紧螺丝长度：旋钮上沿刚好离开斜撑 1 mm 时，螺丝尖顶到扁铁前表面（与扁铁厚度无关）
-CLAMP_SHANK = _brace_y(0, CLAMP_Z + KNOB_D / 2) + 1 + GAP_CLEARANCE
+# 顶紧螺丝长度：旋钮上沿离斜撑 1 mm 时，螺丝尖能顶到比标称薄 CLAMP_TOLERANCE 的扁铁
+CLAMP_SHANK = (
+    _brace_y(0, CLAMP_Z + CLAMP_KNOB_D / 2) + 1 + GAP_CLEARANCE + CLAMP_TOLERANCE
+)
+
+
+def _clamp_hole_len(gap):
+    return _brace_y(gap, CLAMP_Z + THREAD_MAJOR / 2) - gap + 4
+
+
+def _clamp_cutter_origin_y(gap):
+    """顶紧螺纹孔刀具局部 z=0 所在的 y（刀具沿 -y 方向）"""
+    return gap + _clamp_hole_len(gap) - 2
 
 
 def build_hook(bar_thickness=BAR_THICKNESS):
@@ -306,16 +354,23 @@ def build_hook(bar_thickness=BAR_THICKNESS):
         [0, axis_y, SHELF_TOP + TOOTH_HEIGHT + 1 - yaw_cutter.bounds[1][2]]
     )
     # 顶紧螺丝：水平贯穿斜撑，沿 +y 方向（从外侧拧入）
-    clamp_len = _brace_y(g, CLAMP_Z + THREAD_MAJOR / 2) - g + 4
+    clamp_len = _clamp_hole_len(g)
     clamp_cutter = make_thread_hole_cutter(clamp_len)
     clamp_cutter.apply_transform(
         trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
     )  # +z → -y
-    clamp_cutter.apply_translation([0, g + clamp_len - 2, CLAMP_Z])
+    clamp_cutter.apply_translation([0, _clamp_cutter_origin_y(g), CLAMP_Z])
     return trimesh.boolean.difference([hook, yaw_cutter, clamp_cutter])
 
 
 # ===== 装配 / 导出 =====
+TILT_MIN, TILT_MAX, YAW_MAX = -30, 40, 60  # 齿盘每 10° 一格，极限落在格上
+
+
+def build_bar_clamp_check(bar_thickness, error):
+    raise NotImplementedError
+
+
 BOARD_SIZE = 300.0  # KT 板边长
 BOARD_THICK = 5.0
 SCREW_ENGAGE = 12.0  # 螺丝拧入螺纹孔的长度
@@ -383,6 +438,30 @@ def _to_bed(mesh):
     return mesh
 
 
+def build_bar_clamp_check(bar_thickness, error):
+    """按标称厚度打印的挂钩，装在实际厚度 = 标称 + error 的扁铁上；
+    顶紧螺丝拧到螺丝尖贴住扁铁。返回 (挂钩, 扁铁, 螺丝)"""
+    actual = bar_thickness + error
+    hook = build_hook(bar_thickness)
+    bar = _box(-50, 50, 0, actual, -60, 0)
+    screw = make_knob_screw(CLAMP_SHANK, CLAMP_KNOB_D)
+    # 螺丝拧到这个深度时转过的角度：让螺纹相位与孔一致
+    origin_y = actual + KNOB_H + CLAMP_SHANK  # 螺丝局部 z=0（旋钮底面）的 y
+    delta = (
+        origin_y - (KNOB_H - 1) - _clamp_cutter_origin_y(bar_thickness + GAP_CLEARANCE)
+    ) % THREAD_PITCH
+    screw.apply_transform(
+        trimesh.transformations.rotation_matrix(
+            -2 * np.pi * delta / THREAD_PITCH, [0, 0, 1]
+        )
+    )
+    screw.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+    )  # 旋钮朝外 (+y)，螺丝尖朝扁铁
+    screw.apply_translation([0, origin_y, CLAMP_Z])
+    return hook, bar, screw
+
+
 def print_parts(bar_thickness=BAR_THICKNESS):
     """所有零件，已摆好打印朝向"""
     tray = build_tray()
@@ -390,12 +469,18 @@ def print_parts(bar_thickness=BAR_THICKNESS):
         trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0])
     )  # 板面朝下
     parts = {
-        "hook": build_hook(bar_thickness),  # 腿朝下立在平台上
-        "yaw_block": build_yaw_block(),  # 齿朝下
+        # 侧放：轮廓贴平台，层线平行于轮廓，顶紧时后腿不沿层线开裂
+        "hook": build_hook(bar_thickness).apply_transform(
+            trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 1, 0])
+        ),
+        # 侧放：y=-20 平面贴平台，两个齿盘都在竖直面上，无悬空底面
+        "yaw_block": build_yaw_block().apply_transform(
+            trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+        ),
         "tray": tray,
         "knob_yaw": make_knob_screw(YAW_SHANK),
         "knob_tilt": make_knob_screw(TILT_SHANK),
-        "knob_clamp": make_knob_screw(CLAMP_SHANK),
+        "knob_clamp": make_knob_screw(CLAMP_SHANK, CLAMP_KNOB_D),
     }
     return {name: _to_bed(m) for name, m in parts.items()}
 
