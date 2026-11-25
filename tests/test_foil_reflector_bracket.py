@@ -8,6 +8,7 @@ from foil_reflector_bracket import (
     KNOB_H,
     TILT_AXIS_Z,
     TOOTH_HEIGHT,
+    assemble,
     build_hook,
     build_tray,
     build_yaw_block,
@@ -15,6 +16,7 @@ from foil_reflector_bracket import (
     make_knob_screw,
     make_thread_hole_cutter,
     make_thread_rod,
+    print_parts,
 )
 
 
@@ -104,3 +106,35 @@ def test_clamp_screw_reaches_bar_without_hitting_hook(t):
     )  # 旋钮朝外 (+y)，螺丝尖朝扁铁
     screw.apply_translation([0, t - screw.bounds[0][1], CLAMP_Z])
     assert hook.intersection(screw).volume < 1e-3
+
+
+@pytest.mark.parametrize("yaw", [-60, 0, 60])
+@pytest.mark.parametrize("tilt", [-30, 0, 45])
+def test_board_clears_everything(yaw, tilt):
+    p = assemble(yaw, tilt)
+    for other in ("hook", "yaw_block", "bar"):
+        assert p["board"].intersection(p[other]).volume < 1e-3, other
+    assert p["tray"].intersection(p["hook"]).volume < 1e-3
+
+
+@pytest.mark.parametrize("yaw, meshes", [(0, True), (60, True), (5, False)])
+def test_yaw_gears_mesh_every_10_degrees(yaw, meshes):
+    p = assemble(yaw, 0)
+    overlap = p["hook"].intersection(p["yaw_block"]).volume
+    assert (overlap < 1.0) if meshes else (overlap > 20.0)
+
+
+def test_print_parts_fit_a1_mini():
+    parts = print_parts()
+    assert set(parts) == {
+        "hook",
+        "yaw_block",
+        "tray",
+        "knob_yaw",
+        "knob_tilt",
+        "knob_clamp",
+    }
+    for name, part in parts.items():
+        assert part.is_watertight, name
+        assert max(part.extents) <= 180, name
+        assert part.bounds[0][2] == pytest.approx(0, abs=0.01), name

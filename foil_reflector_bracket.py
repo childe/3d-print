@@ -146,7 +146,7 @@ YAW_BASE_H = 12.0
 YAW_TAB_X0 = 22.0  # 转向块耳板起点（x）
 TAB_THICK = 14.0
 TAB_RADIUS = 20.0  # 耳板圆头半径
-TILT_AXIS_Z = 40.0  # 俯仰轴高度（相对转向块底面）
+TILT_AXIS_Z = 78.0  # 俯仰轴高度（相对转向块底面）；45° 俯仰时 30×30 板的低边要高过扁铁
 GEAR_ENGAGE = 2 * TOOTH_HEIGHT - 0.3  # 啮合时两齿盘基面距离（齿尖留 0.3 间隙）
 TILT_FACE_X = YAW_TAB_X0 + TAB_THICK + GEAR_ENGAGE  # 托盘耳板齿盘基面
 TRAY_HEIGHT = 32.0  # 俯仰轴到托盘板底
@@ -179,6 +179,10 @@ def build_yaw_block():
     # 底面齿：齿尖朝下，落在 z=0
     yaw_gear = make_face_gear()
     yaw_gear.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+    # 错开半齿，与挂钩平台齿盘啮合
+    yaw_gear.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / GEAR_TEETH, [0, 0, 1])
+    )
     yaw_gear.apply_translation([0, 0, TOOTH_HEIGHT])
     # 耳板：矩形 + 绕俯仰轴的圆头
     tab = trimesh.boolean.union(
@@ -311,8 +315,114 @@ def build_hook(bar_thickness=BAR_THICKNESS):
     return trimesh.boolean.difference([hook, yaw_cutter, clamp_cutter])
 
 
+# ===== 装配 / 导出 =====
+BOARD_SIZE = 300.0  # KT 板边长
+BOARD_THICK = 5.0
+SCREW_ENGAGE = 12.0  # 螺丝拧入螺纹孔的长度
+# 转向块底面（齿尖）相对平台顶面的高度
+YAW_BLOCK_Z = SHELF_TOP + GEAR_ENGAGE - TOOTH_HEIGHT
+YAW_SHANK = YAW_BASE_H + (YAW_BLOCK_Z - SHELF_TOP) + SCREW_ENGAGE
+TILT_SHANK = TAB_THICK + (TILT_FACE_X - YAW_TAB_X0 - TAB_THICK) + TAB_THICK
+OUTPUT_DIR = "output/foil_bracket"
+
+
+def _tilt_matrix(tilt_deg):
+    return trimesh.transformations.rotation_matrix(
+        np.radians(tilt_deg), [1, 0, 0], [0, 0, TILT_AXIS_Z]
+    )
+
+
+def _knobs_local():
+    """装配预览用的旋钮（转向块局部坐标）"""
+    knob_yaw = make_knob_screw(YAW_SHANK)
+    knob_yaw.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+    knob_yaw.apply_translation([0, 0, YAW_BASE_H + KNOB_H])
+    knob_tilt = make_knob_screw(TILT_SHANK)
+    knob_tilt.apply_transform(
+        trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 1, 0])
+    )  # 螺杆朝 -x
+    knob_tilt.apply_translation([TILT_FACE_X + TAB_THICK + KNOB_H, 0, TILT_AXIS_Z])
+    return knob_yaw, knob_tilt
+
+
+def assemble(yaw_deg=0.0, tilt_deg=0.0, bar_thickness=BAR_THICKNESS):
+    """按给定转向/俯仰角装配，返回各零件（装配坐标）"""
+    hook = build_hook(bar_thickness)
+    yaw_block = build_yaw_block()
+    tray = build_tray()
+    cx = TILT_FACE_X + TAB_THICK / 2
+    z_board = TILT_AXIS_Z + TRAY_HEIGHT + TRAY_THICK
+    board = _box(
+        cx - BOARD_SIZE / 2,
+        cx + BOARD_SIZE / 2,
+        -BOARD_SIZE / 2,
+        BOARD_SIZE / 2,
+        z_board,
+        z_board + BOARD_THICK,
+    )
+    for m in (tray, board):
+        m.apply_transform(_tilt_matrix(tilt_deg))
+    yaw_tf = trimesh.transformations.rotation_matrix(np.radians(yaw_deg), [0, 0, 1])
+    yaw_tf[:3, 3] = [0, YAW_AXIS_Y(bar_thickness), YAW_BLOCK_Z]
+    for m in (yaw_block, tray, board):
+        m.apply_transform(yaw_tf)
+    bar = _box(-200, 200, 0, bar_thickness, -100, 0)
+    return {
+        "hook": hook,
+        "yaw_block": yaw_block,
+        "tray": tray,
+        "board": board,
+        "bar": bar,
+    }
+
+
+def _to_bed(mesh):
+    """平移到打印平台：底面 z=0，xy 居中"""
+    lo, hi = mesh.bounds
+    mesh.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    return mesh
+
+
+def print_parts(bar_thickness=BAR_THICKNESS):
+    """所有零件，已摆好打印朝向"""
+    tray = build_tray()
+    tray.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0])
+    )  # 板面朝下
+    parts = {
+        "hook": build_hook(bar_thickness),  # 腿朝下立在平台上
+        "yaw_block": build_yaw_block(),  # 齿朝下
+        "tray": tray,
+        "knob_yaw": make_knob_screw(YAW_SHANK),
+        "knob_tilt": make_knob_screw(TILT_SHANK),
+        "knob_clamp": make_knob_screw(CLAMP_SHANK),
+    }
+    return {name: _to_bed(m) for name, m in parts.items()}
+
+
 def main():
-    pass
+    import os
+
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    for name, part in print_parts().items():
+        path = f"{OUTPUT_DIR}/{name}.stl"
+        part.export(path)
+        x, y, z = part.extents
+        print(
+            f"{name:12s} {x:6.1f} x {y:6.1f} x {z:6.1f} mm  watertight={part.is_watertight}  -> {path}"
+        )
+    # 装配预览（转向 0°、俯仰 0°，不含扁铁和 KT 板）
+    p = assemble()
+    knob_yaw, knob_tilt = _knobs_local()
+    yaw_tf = np.eye(4)
+    yaw_tf[:3, 3] = [0, YAW_AXIS_Y(), YAW_BLOCK_Z]
+    for k in (knob_yaw, knob_tilt):
+        k.apply_transform(yaw_tf)
+    preview = trimesh.util.concatenate(
+        [p["hook"], p["yaw_block"], p["tray"], knob_yaw, knob_tilt]
+    )
+    preview.export(f"{OUTPUT_DIR}/assembly.stl")
+    print(f"assembly preview -> {OUTPUT_DIR}/assembly.stl")
 
 
 if __name__ == "__main__":
