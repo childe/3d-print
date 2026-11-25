@@ -139,6 +139,104 @@ def make_knob_screw(shank_length):
     return trimesh.boolean.union([knob, rod])
 
 
+# ===== 转向块 / 托盘 =====
+CLEAR_HOLE_D = THREAD_MAJOR + 2 * THREAD_CLEARANCE + 0.4  # 螺丝通孔
+YAW_BASE = 40.0  # 转向块底座边长
+YAW_BASE_H = 12.0
+YAW_TAB_X0 = 22.0  # 转向块耳板起点（x）
+TAB_THICK = 14.0
+TAB_RADIUS = 20.0  # 耳板圆头半径
+TILT_AXIS_Z = 40.0  # 俯仰轴高度（相对转向块底面）
+GEAR_ENGAGE = 2 * TOOTH_HEIGHT - 0.3  # 啮合时两齿盘基面距离（齿尖留 0.3 间隙）
+TILT_FACE_X = YAW_TAB_X0 + TAB_THICK + GEAR_ENGAGE  # 托盘耳板齿盘基面
+TRAY_HEIGHT = 32.0  # 俯仰轴到托盘板底
+TRAY_SPAN = 150.0
+TRAY_ARM_W = 25.0
+TRAY_THICK = 4.0
+
+_X_TO_Z = trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0])  # +z → +x
+
+
+def _box(x0, x1, y0, y1, z0, z1):
+    b = trimesh.creation.box(extents=[x1 - x0, y1 - y0, z1 - z0])
+    b.apply_translation([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
+    return b
+
+
+def _x_cylinder(radius, x0, x1, z, sections=96):
+    """沿 x 轴、过 (y=0, z) 的圆柱"""
+    c = trimesh.creation.cylinder(radius=radius, height=x1 - x0, sections=sections)
+    c.apply_transform(_X_TO_Z)
+    c.apply_translation([(x0 + x1) / 2, 0, z])
+    return c
+
+
+def build_yaw_block():
+    """转向块：底面朝下齿盘 + 竖直通孔；耳板 +x 面俯仰齿盘 + 沿 x 内螺纹孔"""
+    half = YAW_BASE / 2
+    x1 = YAW_TAB_X0 + TAB_THICK
+    base = _box(-half, x1, -half, half, TOOTH_HEIGHT, YAW_BASE_H)
+    # 底面齿：齿尖朝下，落在 z=0
+    yaw_gear = make_face_gear()
+    yaw_gear.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+    yaw_gear.apply_translation([0, 0, TOOTH_HEIGHT])
+    # 耳板：矩形 + 绕俯仰轴的圆头
+    tab = trimesh.boolean.union(
+        [
+            _box(YAW_TAB_X0, x1, -TAB_RADIUS, TAB_RADIUS, 1.0, TILT_AXIS_Z),
+            _x_cylinder(TAB_RADIUS, YAW_TAB_X0, x1, TILT_AXIS_Z),
+        ]
+    )
+    tilt_gear = make_face_gear()
+    tilt_gear.apply_transform(_X_TO_Z)
+    tilt_gear.apply_translation([x1, 0, TILT_AXIS_Z])
+    block = trimesh.boolean.union([base, yaw_gear, tab, tilt_gear])
+    # 竖直通孔（转向螺丝）
+    hole = trimesh.creation.cylinder(
+        radius=CLEAR_HOLE_D / 2, height=YAW_BASE_H * 3, sections=64
+    )
+    # 沿 x 内螺纹孔（俯仰螺丝）
+    cutter = make_thread_hole_cutter(TAB_THICK + TOOTH_HEIGHT + 4)
+    cutter.apply_transform(_X_TO_Z)
+    cutter.apply_translation([YAW_TAB_X0 - 2, 0, TILT_AXIS_Z])
+    return trimesh.boolean.difference([block, hole, cutter])
+
+
+def build_tray():
+    """托盘：十字板（粘 KT 板）+ 下伸耳板，耳板 -x 面齿盘与转向块啮合"""
+    x0, x1 = TILT_FACE_X, TILT_FACE_X + TAB_THICK
+    cx = x0 + TAB_THICK / 2
+    z_plate = TILT_AXIS_Z + TRAY_HEIGHT
+    half = TRAY_SPAN / 2
+    plate = trimesh.boolean.union(
+        [
+            _box(cx - half, cx + half, -TRAY_ARM_W / 2, TRAY_ARM_W / 2, 0, 1),
+            _box(cx - TRAY_ARM_W / 2, cx + TRAY_ARM_W / 2, -half, half, 0, 1),
+        ]
+    )
+    plate.apply_scale([1, 1, TRAY_THICK])
+    plate.apply_translation([0, 0, z_plate])
+    tab = trimesh.boolean.union(
+        [
+            _box(x0, x1, -TAB_RADIUS, TAB_RADIUS, TILT_AXIS_Z, z_plate + 1),
+            _x_cylinder(TAB_RADIUS, x0, x1, TILT_AXIS_Z),
+        ]
+    )
+    # 齿朝 -x，并错开半齿，与转向块齿盘啮合
+    gear = make_face_gear()
+    gear.apply_transform(_X_TO_Z)
+    gear.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi, [0, 0, 1])
+    )  # 翻到朝 -x
+    gear.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / GEAR_TEETH, [1, 0, 0])
+    )
+    gear.apply_translation([x0, 0, TILT_AXIS_Z])
+    tray = trimesh.boolean.union([plate, tab, gear])
+    hole = _x_cylinder(CLEAR_HOLE_D / 2, x0 - 5, x1 + 5, TILT_AXIS_Z, sections=64)
+    return trimesh.boolean.difference([tray, hole])
+
+
 def main():
     pass
 

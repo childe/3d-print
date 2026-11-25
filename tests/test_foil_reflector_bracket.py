@@ -4,7 +4,10 @@ import trimesh
 
 from foil_reflector_bracket import (
     KNOB_H,
+    TILT_AXIS_Z,
     TOOTH_HEIGHT,
+    build_tray,
+    build_yaw_block,
     make_face_gear,
     make_knob_screw,
     make_thread_hole_cutter,
@@ -52,3 +55,28 @@ def test_knob_screw():
     assert s.is_watertight
     assert s.bounds[0][2] == pytest.approx(0, abs=0.01)
     assert s.bounds[1][2] == pytest.approx(KNOB_H + 30, abs=0.01)
+
+
+def test_yaw_block_and_tray_are_printable_solids():
+    for part in (build_yaw_block(), build_tray()):
+        assert part.is_watertight
+        assert max(part.extents) <= 180
+
+
+def test_tray_plate_above_yaw_block():
+    # 托盘板底到俯仰轴距离 32 > 转向块耳板圆头半径 20
+    tray = build_tray()
+    assert tray.bounds[1][2] == pytest.approx(TILT_AXIS_Z + 32 + 4, abs=0.01)
+    assert build_yaw_block().bounds[1][2] <= TILT_AXIS_Z + 20 + 0.01
+
+
+@pytest.mark.parametrize("tilt, meshes", [(0, True), (30, True), (5, False)])
+def test_tilt_gears_mesh_every_10_degrees(tilt, meshes):
+    yaw, tray = build_yaw_block(), build_tray()
+    tray.apply_transform(
+        trimesh.transformations.rotation_matrix(
+            np.radians(tilt), [1, 0, 0], [0, 0, TILT_AXIS_Z]
+        )
+    )
+    overlap = yaw.intersection(tray).volume
+    assert (overlap < 1.0) if meshes else (overlap > 20.0)
