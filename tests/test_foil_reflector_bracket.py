@@ -4,6 +4,15 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    PEG_R,
+    PEG_Z,
+    RAIL_W,
+    RAIL_X,
+    TILTS,
+    _yaw_matrix,
+    build_seat,
+    build_yaw_disc,
+    peg_s,
     CLAMP_PROTRUSION,
     build_clamp_check,
     build_hook,
@@ -154,3 +163,49 @@ def test_clamp_fits_and_reaches(t):
 
 def test_clamp_protrusion_is_16():
     assert CLAMP_PROTRUSION == pytest.approx(16.0)
+
+
+def _peg_probe(y, z):
+    """两根只跨过导轨的 Ø8 短销（转盘坐标），与撑杆真实短销同长"""
+    pegs = []
+    for sx in (-1, 1):
+        c = trimesh.creation.cylinder(radius=PEG_R, height=RAIL_W + 2, sections=64)
+        c.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+        c.apply_translation([sx * RAIL_X, y, z])
+        pegs.append(c)
+    return trimesh.util.concatenate(pegs)
+
+
+def test_peg_positions_spread_enough():
+    s = [peg_s(t) for t in TILTS]
+    assert s[0] == pytest.approx(-6.2, abs=0.1) and s[-1] == pytest.approx(
+        41.3, abs=0.1
+    )
+    assert all(b - a >= 2 * PEG_R for a, b in zip(s, s[1:]))  # 相邻卡座放得下一根短销
+
+
+@pytest.mark.parametrize(
+    "yaw, meshes", [(0, True), (45, True), (-45, True), (2.5, False)]
+)
+def test_yaw_gear_meshes_every_5_degrees(yaw, meshes):
+    disc = build_yaw_disc()
+    disc.apply_transform(_yaw_matrix(yaw))
+    v = build_hook().intersection(disc).volume
+    assert (v < 1.0) if meshes else (v > 5.0)
+
+
+def test_seat_and_disc_are_solids():
+    for m in (build_yaw_disc(), build_seat()):
+        assert m.is_watertight and max(m.extents) <= 180
+
+
+def test_seat_sits_on_disc_keys():
+    assert build_yaw_disc().intersection(build_seat()).volume < 1e-3
+
+
+@pytest.mark.parametrize("tilt", TILTS)
+def test_rack_seats_hold_peg(tilt):
+    # 短销放在卡座：不嵌入导轨；往屋里挪 1 mm 就撞挡墙
+    seat = build_seat()
+    assert seat.intersection(_peg_probe(peg_s(tilt), PEG_Z)).volume < 0.5
+    assert seat.intersection(_peg_probe(peg_s(tilt) - 1.0, PEG_Z)).volume > 1.0

@@ -307,6 +307,133 @@ def build_clamp_check(actual_thickness):
     return hook, bar, screw
 
 
+# ===== 转盘 =====
+# 转盘坐标：原点在转向轴上（装配坐标 y = YAW_AXIS_Y），z 与装配坐标相同，y 指向室外。
+DISC_H = 6.0  # 齿盘本体厚（齿之上）
+KEY = 6.0  # 齿盘顶面定位凸台边长
+KEY_H = 4.0
+KEY_X = 20.0
+KEY_GAP = 0.2  # 凸台与凹坑单边间隙
+SEAT_W = 128.0  # 转盘座底板 x ±64
+SEAT_Y0, SEAT_Y1 = -16.0, 56.0
+SEAT_T = 5.0
+LUG_X, LUG_T, LUG_R = 40.0, 10.0, 12.0  # 铰链耳板中心 x=±40
+RAIL_X, RAIL_W = 60.0, 8.0  # 卡座导轨中心 x=±60
+RACK_TOOTH = 4.0  # 卡座挡墙高
+PEG_R = 4.0  # 撑杆下端短销半径
+STRUT_LB = 120.0  # 撑杆上端离铰链轴（沿板）
+STRUT_LEN = 135.0
+STRUT_DROP = 48.0  # 卡座短销中心低于铰链轴
+TILTS = (0, 10, 20, 30, 40)  # 前后倾斜五档
+YAW_MAX = 45  # 左右 ±45°，每 5° 一格
+
+DISC_Z0 = SHELF_TOP + GEAR_ENGAGE - YAW_TOOTH_H  # 齿盘齿尖（翻转后外圈齿谷）高度
+DISC_TOP = DISC_Z0 + YAW_TOOTH_H + DISC_H
+SEAT_Z0 = DISC_TOP
+SEAT_TOP = SEAT_Z0 + SEAT_T
+RACK_FLOOR = SEAT_TOP + 2
+PEG_Z = RACK_FLOOR + PEG_R
+HINGE_Z = PEG_Z + STRUT_DROP
+
+
+def peg_s(tilt_deg):
+    """倾角 tilt 时撑杆短销中心离转向轴的水平距离（+ 为室外）"""
+    a = np.radians(tilt_deg)
+    return STRUT_LB * np.cos(a) - np.sqrt(
+        STRUT_LEN**2 - (STRUT_LB * np.sin(a) + STRUT_DROP) ** 2
+    )
+
+
+def _yaw_matrix(yaw_deg):
+    """转盘坐标 → 装配坐标"""
+    m = trimesh.transformations.rotation_matrix(np.radians(yaw_deg), [0, 0, 1])
+    m[:3, 3] = [0, YAW_AXIS_Y, 0]
+    return m
+
+
+def build_yaw_disc():
+    """转向齿盘：底面齿朝下、错开半齿与挂钩齿圈啮合；顶面两个定位凸台"""
+    gear = make_face_gear()
+    gear.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+    gear.apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / YAW_TEETH, [0, 0, 1])
+    )
+    gear.apply_translation([0, 0, DISC_Z0 + YAW_TOOTH_H])
+    body = trimesh.creation.cylinder(radius=DISC_R, height=DISC_H, sections=128)
+    body.apply_translation([0, 0, DISC_TOP - DISC_H / 2])
+    keys = [
+        _box(
+            x - KEY / 2,
+            x + KEY / 2,
+            -KEY / 2,
+            KEY / 2,
+            DISC_TOP - 0.5,
+            DISC_TOP + KEY_H,
+        )
+        for x in (-KEY_X, KEY_X)
+    ]
+    disc = trimesh.boolean.union([gear, body] + keys)
+    hole = trimesh.creation.cylinder(radius=CLEAR_HOLE_D / 2, height=100, sections=64)
+    return trimesh.boolean.difference([disc, hole])
+
+
+def _rack_profile():
+    """卡座导轨侧面轮廓 (y, z)：每档一个竖直挡墙朝屋里，短销靠墙落在底面"""
+    from shapely.geometry import Polygon
+
+    s = [peg_s(t) for t in TILTS]
+    top = RACK_FLOOR + RACK_TOOTH
+    y0 = s[0] - PEG_R - 4
+    y_end = s[-1] + PEG_R + 5
+    pts = [(y0, SEAT_TOP - 0.5), (y0, top)]
+    for i, si in enumerate(s):
+        w = si - PEG_R
+        if pts[-1] != (w, top):
+            pts.append((w, top))
+        pts += [(w, RACK_FLOOR), (si + PEG_R, RACK_FLOOR)]
+        if i + 1 < len(s):
+            # 斜坡升到下一档挡墙顶：往外挪顺着滑，往里挪要抬板越过挡墙
+            pts.append((s[i + 1] - PEG_R, top))
+    pts += [(s[-1] + PEG_R + 2, RACK_FLOOR), (s[-1] + PEG_R + 2, top)]
+    pts += [(y_end, top), (y_end, SEAT_TOP - 0.5)]
+    return Polygon(pts)
+
+
+def _rail(x_center):
+    rail = trimesh.creation.extrude_polygon(_rack_profile(), RAIL_W)
+    rail.apply_transform(
+        np.array([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    rail.apply_translation([x_center - RAIL_W / 2, 0, 0])
+    return rail
+
+
+def build_seat():
+    """转盘座：底板 + 两片铰链耳板（沿 x 螺纹孔）+ 两条卡座导轨"""
+    plate = _box(-SEAT_W / 2, SEAT_W / 2, SEAT_Y0, SEAT_Y1, SEAT_Z0, SEAT_TOP)
+    parts = [plate, _rail(-RAIL_X), _rail(RAIL_X)]
+    for sx in (-1, 1):
+        x0, x1 = sx * LUG_X - LUG_T / 2, sx * LUG_X + LUG_T / 2
+        parts += [
+            _box(x0, x1, -LUG_R, LUG_R, SEAT_TOP - 0.5, HINGE_Z),
+            _x_cylinder(LUG_R, x0, x1, 0, HINGE_Z),
+        ]
+    seat = trimesh.boolean.union(parts)
+    cuts = [trimesh.creation.cylinder(radius=CLEAR_HOLE_D / 2, height=100, sections=64)]
+    k = KEY / 2 + KEY_GAP
+    cuts += [
+        _box(x - k, x + k, -k, k, SEAT_Z0 - 1, SEAT_Z0 + KEY_H + KEY_GAP)
+        for x in (-KEY_X, KEY_X)
+    ]
+    # 铰链销螺纹孔：沿 x；底板朝下打印时 +z 朝上，刀具局部 -x 对应 +z
+    for sx in (-1, 1):
+        c = make_thread_hole_cutter(LUG_T + 2, roof_dir=(-1, 0))
+        c.apply_transform(_X_TO_Z)
+        c.apply_translation([sx * LUG_X - LUG_T / 2 - 1, 0, HINGE_Z])
+        cuts.append(c)
+    return trimesh.boolean.difference([seat] + cuts)
+
+
 def main():
     print("v2 WIP")
 
