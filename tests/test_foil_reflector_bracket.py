@@ -4,6 +4,9 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    CLAMP_PROTRUSION,
+    build_clamp_check,
+    build_hook,
     GEAR_ENGAGE,
     YAW_R_IN,
     YAW_TEETH,
@@ -131,3 +134,23 @@ def test_yaw_gear_inner_pitch_printable():
 
 def test_tooth_height_clears_with_1_5_turns():
     assert YAW_TOOTH_H + 0.15 <= 1.5 * 2.5 - 1.0
+
+
+def test_hook_is_printable_solid():
+    h = build_hook()
+    assert h.is_watertight and max(h.extents) <= 180
+
+
+@pytest.mark.parametrize("t", [54.0, 55.0, 57.0])
+def test_clamp_fits_and_reaches(t):
+    hook, bar, screw = build_clamp_check(t)
+    assert hook.intersection(bar).volume < 1e-3  # 放得进
+    assert hook.intersection(screw).volume < 1e-3  # 螺纹相位对齐后不干涉
+    inner_face = 55.0 - t
+    assert screw.bounds[1][1] == pytest.approx(inner_face, abs=0.05)  # 螺丝尖贴住方钢
+    assert inner_face - screw.bounds[0][1] <= 18.0  # 旋钮头凸出 ≤ 18
+    assert inner_face - hook.bounds[0][1] <= 18.0  # 挂钩凸出 ≤ 18
+
+
+def test_clamp_protrusion_is_16():
+    assert CLAMP_PROTRUSION == pytest.approx(16.0)

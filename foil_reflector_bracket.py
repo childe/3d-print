@@ -194,6 +194,119 @@ def make_knob_screw(shank_length, knob_d=KNOB_D, knob_h=KNOB_H):
     return trimesh.boolean.union([knob, rod])
 
 
+# ===== 通用 =====
+CLEAR_HOLE_D = THREAD_MAJOR + 2 * THREAD_CLEARANCE + 0.4  # 螺丝通孔
+_X_TO_Z = trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0])  # +z → +x
+_Z_TO_Y = trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0])  # +z → +y
+
+
+def _box(x0, x1, y0, y1, z0, z1):
+    b = trimesh.creation.box(extents=[x1 - x0, y1 - y0, z1 - z0])
+    b.apply_translation([(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2])
+    return b
+
+
+def _x_cylinder(radius, x0, x1, y, z, sections=96):
+    """沿 x 轴、过 (y, z) 的圆柱"""
+    c = trimesh.creation.cylinder(radius=radius, height=x1 - x0, sections=sections)
+    c.apply_transform(_X_TO_Z)
+    c.apply_translation([(x0 + x1) / 2, y, z])
+    return c
+
+
+# ===== 挂钩 =====
+# 装配坐标：x 沿方钢，y 指向室外，z 向上；方钢顶面 z=0。
+# 方钢顶紧后贴在外腿上：外腿内面 y = BAR_THICKNESS，厚 T 的方钢占 y ∈ [55-T, 55]。
+BAR_MIN, BAR_MAX = 54.0, 57.0  # 方钢实际厚度在这个范围内都能装上、顶紧
+HOOK_CAVITY = BAR_MAX + 1.0  # 内腔宽 58
+SCREEN_GAP = 20.0  # 方钢内侧面到窗纱
+INNER_LEG = 7.0  # 内腿厚（屋里一侧，越薄越不占窗纱空间）
+OUTER_LEG = 6.0
+LEG_DEPTH = 50.0  # 两腿向下长度
+HOOK_WIDTH = 70.0  # 沿方钢方向的宽度
+CLAMP_Z = -30.0  # 顶紧螺丝高度
+CLAMP_KNOB_D = 30.0
+CLAMP_HEAD_H = 5.0  # 扁轮旋钮头厚
+# 螺杆要穿过内腿，再顶到最薄（BAR_MIN）的方钢
+CLAMP_SHANK = INNER_LEG + (HOOK_CAVITY - BAR_MIN)  # 11
+CLAMP_PROTRUSION = CLAMP_SHANK + CLAMP_HEAD_H  # 顶紧后旋钮头外表面到方钢内侧面 16 mm
+SHELF_TOP = 12.0  # 托架顶面（齿盘基面）
+SHELF_BOT = -6.0
+YAW_AXIS_Y = 110.0  # 转向轴：方钢内侧面往外 110（离窗纱 130）
+YAW_HOLE_DEPTH = 14.0
+DISC_R = 34.0  # 转向齿盘半径
+INNER_LEG_Y = BAR_THICKNESS - HOOK_CAVITY  # 内腿内面 y = -3
+CLAMP_CUTTER_Y0 = INNER_LEG_Y - INNER_LEG - 2  # 顶紧螺纹孔刀具起点（沿 +y）
+
+
+def build_hook():
+    """挂钩：侧面轮廓沿 x 挤出；外侧托架顶面带转向齿圈和竖直螺纹盲孔，内腿带顶紧螺纹孔"""
+    from shapely.geometry import Polygon
+
+    y_in = INNER_LEG_Y - INNER_LEG
+    y_out = BAR_THICKNESS + OUTER_LEG
+    shelf_end = YAW_AXIS_Y + DISC_R + 2
+    brace_y = y_out + (SHELF_BOT + LEG_DEPTH)  # 45° 斜撑与托架底面交点
+    profile = Polygon(
+        [
+            (y_in, -LEG_DEPTH),
+            (INNER_LEG_Y, -LEG_DEPTH),
+            (INNER_LEG_Y, 0),
+            (BAR_THICKNESS, 0),
+            (BAR_THICKNESS, -LEG_DEPTH),
+            (y_out, -LEG_DEPTH),
+            (brace_y, SHELF_BOT),
+            (shelf_end, SHELF_BOT),
+            (shelf_end, SHELF_TOP),
+            (y_in, SHELF_TOP),
+        ]
+    )
+    hook = trimesh.creation.extrude_polygon(profile, HOOK_WIDTH)
+    # 轮廓 (y, z) + 挤出方向 → 装配坐标 (x, y, z)
+    hook.apply_transform(
+        np.array([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    hook.apply_translation([-HOOK_WIDTH / 2, 0, 0])
+    gear = make_face_gear()
+    gear.apply_translation([0, YAW_AXIS_Y, SHELF_TOP])
+    hook = trimesh.boolean.union([hook, gear])
+    # 侧放打印时 +x 朝上，两个螺纹孔都按 +x 加泪滴顶
+    yaw_cutter = make_thread_hole_cutter(
+        YAW_HOLE_DEPTH + YAW_TOOTH_H + 2, roof_dir=(1, 0)
+    )
+    yaw_cutter.apply_translation(
+        [0, YAW_AXIS_Y, SHELF_TOP + YAW_TOOTH_H + 1 - yaw_cutter.bounds[1][2]]
+    )
+    clamp_cutter = make_thread_hole_cutter(INNER_LEG + 4, roof_dir=(1, 0))
+    clamp_cutter.apply_transform(_Z_TO_Y)
+    clamp_cutter.apply_translation([0, CLAMP_CUTTER_Y0, CLAMP_Z])
+    return trimesh.boolean.difference([hook, yaw_cutter, clamp_cutter])
+
+
+def make_clamp_knob():
+    """顶紧旋钮：扁轮头 + 短螺杆"""
+    return make_knob_screw(CLAMP_SHANK, CLAMP_KNOB_D, CLAMP_HEAD_H)
+
+
+def build_clamp_check(actual_thickness):
+    """实际厚度的方钢装进挂钩，顶紧螺丝拧到螺丝尖贴住方钢。返回 (挂钩, 方钢, 螺丝)"""
+    hook = build_hook()
+    inner_face = BAR_THICKNESS - actual_thickness
+    bar = _box(-50, 50, inner_face, BAR_THICKNESS, -60, 0)
+    screw = make_clamp_knob()
+    origin_y = inner_face - CLAMP_PROTRUSION  # 螺丝局部 z=0（旋钮头外表面）的 y
+    # 螺纹杆从局部 z = CLAMP_HEAD_H - 1 起；转到与孔的螺纹相位一致
+    delta = (origin_y + CLAMP_HEAD_H - 1 - CLAMP_CUTTER_Y0) % THREAD_PITCH
+    screw.apply_transform(
+        trimesh.transformations.rotation_matrix(
+            2 * np.pi * delta / THREAD_PITCH, [0, 0, 1]
+        )
+    )
+    screw.apply_transform(_Z_TO_Y)
+    screw.apply_translation([0, origin_y, CLAMP_Z])
+    return hook, bar, screw
+
+
 def main():
     print("v2 WIP")
 
