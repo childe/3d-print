@@ -48,9 +48,7 @@ def test_v2_hull_is_continuous_and_not_a_plain_box():
     assert metadata["is_continuous_body"] is True
     assert metadata["front_glacis_angle_deg"] >= 55.0
     assert metadata["engine_deck_step_height"] >= 1.0
-    assert (
-        metadata["turret_ring_outer_diameter"] > metadata["turret_ring_inner_diameter"]
-    )
+    assert metadata["turret_ring_outer_diameter"] > metadata["turret_ring_inner_diameter"]
     assert metadata["engine_grille_count"] == 3
     assert metadata["side_skirt_panel_count"] == 3
     assert round(hull.extents[0], 1) == HULL_LENGTH
@@ -73,9 +71,7 @@ def test_v2_wheels_remain_visible_below_side_skirts():
     wheels, _ = build_wheels()
     _, hull_metadata = build_hull()
 
-    wheel_outer_y = max(
-        max(abs(mesh.bounds[0][1]), abs(mesh.bounds[1][1])) for mesh in wheels
-    )
+    wheel_outer_y = max(max(abs(mesh.bounds[0][1]), abs(mesh.bounds[1][1])) for mesh in wheels)
 
     assert wheel_outer_y > hull_metadata["side_skirt_inner_y"]
     assert hull_metadata["track_outer_y"] >= 23.5
@@ -142,10 +138,7 @@ def test_v2_gun_module_has_trunnions_and_pitch_limits():
     assert gun.is_volume
     assert metadata["gun_length"] == MAIN_GUN_LENGTH
     assert metadata["left_trunnion_diameter"] == metadata["right_trunnion_diameter"]
-    assert metadata["pitch_limits_deg"] == (
-        GUN_PITCH_MIN_DEGREES,
-        GUN_PITCH_MAX_DEGREES,
-    )
+    assert metadata["pitch_limits_deg"] == (GUN_PITCH_MIN_DEGREES, GUN_PITCH_MAX_DEGREES)
     assert metadata["stop_count"] == 2
 
 
@@ -175,14 +168,8 @@ def test_v2_hatches_have_matching_host_hinge_pins():
     _, turret_metadata = build_turret_shell()
     _, hatch_metadata = build_hatches()
 
-    assert (
-        hull_metadata["driver_hinge_pin_diameter"]
-        < hatch_metadata["hinge_loop_diameter"]
-    )
-    assert (
-        turret_metadata["commander_hinge_pin_diameter"]
-        < hatch_metadata["hinge_loop_diameter"]
-    )
+    assert hull_metadata["driver_hinge_pin_diameter"] < hatch_metadata["hinge_loop_diameter"]
+    assert turret_metadata["commander_hinge_pin_diameter"] < hatch_metadata["hinge_loop_diameter"]
     assert hatch_metadata["openable_in_place"] is True
 
 
@@ -191,13 +178,7 @@ def test_v2_driver_hatch_is_supported_by_hull_hinge_mount():
     hatches, _ = build_hatches()
     driver_hatch = hatches[0]
 
-    assert (
-        round(
-            float(driver_hatch.bounds[0][2] - hull_metadata["driver_hinge_support_z"]),
-            3,
-        )
-        <= 0.05
-    )
+    assert round(float(driver_hatch.bounds[0][2] - hull_metadata["driver_hinge_support_z"]), 3) <= 0.05
     assert hull.bounds[1][2] >= hull_metadata["driver_hinge_support_z"]
 
 
@@ -209,10 +190,7 @@ def test_v2_assembly_returns_all_parts():
     assert metadata["hatch_count"] == 2
     assert metadata["has_gun_module"] is True
     assert metadata["turret_rotation_enabled"] is True
-    assert metadata["gun_pitch_limits_deg"] == (
-        GUN_PITCH_MIN_DEGREES,
-        GUN_PITCH_MAX_DEGREES,
-    )
+    assert metadata["gun_pitch_limits_deg"] == (GUN_PITCH_MIN_DEGREES, GUN_PITCH_MAX_DEGREES)
 
 
 def test_v2_subassemblies_are_single_connected_meshes():
