@@ -434,6 +434,102 @@ def build_seat():
     return trimesh.boolean.difference([seat] + cuts)
 
 
+# ===== 板托 / 撑杆 / 铰链销 =====
+# 铰链坐标：原点在铰链轴上，y 指向室外（沿板），z 向上；外边抬高 φ = 绕 x 轴转 +φ。
+KNUCKLE_R = 10.0  # 板托铰链关节半径
+TRAY_T = 4.0
+TRAY_LEN = 150.0  # 板托沿板方向长度（托住 KT 板内半边，撑杆挂点在 120）
+TRAY_HALF_W = 50.0
+KNUCKLE_X1 = LUG_X - LUG_T / 2 - 0.4  # 关节外端面，与耳板留 0.4
+KNUCKLE_X0 = KNUCKLE_X1 - 9.6
+SADDLE_X0, SADDLE_X1 = 40.0, 50.0  # 撑杆上横梁的鞍座
+BOARD_SIZE = 300.0
+BOARD_THICK = 5.0
+# KT 板内边相对铰链轴往外让：板顶面高出铰链轴 19，抬 40° 时内边才不往窗纱方向移
+BOARD_SETBACK = 16.0
+BOARD_Z0 = KNUCKLE_R + TRAY_T
+STRUT_BAR = 8.0  # 撑杆腿截面边长
+STRUT_LEG_X = RAIL_X + RAIL_W / 2 + 0.5 + STRUT_BAR / 2  # 腿中心，与导轨外侧留 0.5
+PIN_KNOB_D = 20.0
+PIN_HEAD_H = 6.0
+PIN_SHANK = LUG_T + 0.4 + 9.6  # 穿过关节，拧进耳板
+
+
+def tilt_matrix(tilt_deg):
+    """铰链坐标 → 转盘坐标"""
+    m = trimesh.transformations.rotation_matrix(np.radians(tilt_deg), [1, 0, 0])
+    m[:3, 3] = [0, 0, HINGE_Z]
+    return m
+
+
+def build_tray():
+    """板托：粘 KT 板的平板 + 两个铰链关节 + 两个朝下开口的撑杆鞍座"""
+    plate = _box(-TRAY_HALF_W, TRAY_HALF_W, 0, TRAY_LEN, KNUCKLE_R, KNUCKLE_R + TRAY_T)
+    parts = [plate]
+    for sx in (-1, 1):
+        xa, xb = sorted((sx * KNUCKLE_X0, sx * KNUCKLE_X1))
+        parts += [
+            _x_cylinder(KNUCKLE_R, xa, xb, 0, 0),
+            _box(xa, xb, 0, KNUCKLE_R, 0, KNUCKLE_R + 0.5),  # 关节连到板
+        ]
+        xa, xb = sorted((sx * SADDLE_X0, sx * SADDLE_X1))
+        parts.append(_box(xa, xb, STRUT_LB - 8, STRUT_LB + 8, 0, KNUCKLE_R + 0.5))
+    tray = trimesh.boolean.union(parts)
+    cuts = [_x_cylinder(CLEAR_HOLE_D / 2, -LUG_X, LUG_X, 0, 0, sections=64)]
+    cuts.append(
+        _x_cylinder(PEG_R + 0.2, -SADDLE_X1 - 1, SADDLE_X1 + 1, STRUT_LB, 0, 64)
+    )
+    for sx in (-1, 1):
+        # 耳板圆头（半径 LUG_R）伸进板底高度，板在耳板那段挖圆形缺口
+        xa, xb = sorted(
+            (sx * (LUG_X - LUG_T / 2 - 0.4), sx * (LUG_X + LUG_T / 2 + 0.4))
+        )
+        cuts.append(_x_cylinder(LUG_R + 0.5, xa, xb, 0, 0))
+    return trimesh.boolean.difference([tray] + cuts)
+
+
+def board_mesh():
+    """KT 板（铰链坐标），装配检查用"""
+    return _box(
+        -BOARD_SIZE / 2,
+        BOARD_SIZE / 2,
+        BOARD_SETBACK,
+        BOARD_SETBACK + BOARD_SIZE,
+        BOARD_Z0,
+        BOARD_Z0 + BOARD_THICK,
+    )
+
+
+def build_strut():
+    """撑杆（局部坐标）：上横梁沿 x 过原点，两腿沿 -y，下端短销中心在 y = -STRUT_LEN"""
+    r = STRUT_BAR / 2
+    x_out = STRUT_LEG_X + r
+    parts = [_x_cylinder(r, -x_out, x_out, 0, 0)]
+    for sx in (-1, 1):
+        xa, xb = sorted((sx * (STRUT_LEG_X - r), sx * x_out))
+        parts.append(_box(xa, xb, -STRUT_LEN, 0, -r, r))
+        # 短销：从腿往里伸过导轨
+        xa, xb = sorted((sx * (RAIL_X - RAIL_W / 2 - 1), sx * x_out))
+        parts.append(_x_cylinder(PEG_R, xa, xb, -STRUT_LEN, 0))
+    return trimesh.boolean.union(parts)
+
+
+def strut_matrix(tilt_deg):
+    """撑杆局部 → 转盘坐标：上横梁挂在板托鞍座，短销落在对应卡座"""
+    a = np.radians(tilt_deg)
+    top = np.array([0, STRUT_LB * np.cos(a), HINGE_Z + STRUT_LB * np.sin(a)])
+    peg = np.array([0, peg_s(tilt_deg), PEG_Z])
+    d = (top - peg) / STRUT_LEN  # 局部 +y 方向
+    m = trimesh.transformations.rotation_matrix(np.arctan2(d[2], d[1]), [1, 0, 0])
+    m[:3, 3] = top
+    return m
+
+
+def make_hinge_pin():
+    """铰链销：小旋钮头 + 螺杆，穿过板托关节拧进耳板"""
+    return make_knob_screw(PIN_SHANK, PIN_KNOB_D, PIN_HEAD_H)
+
+
 def main():
     print("v2 WIP")
 

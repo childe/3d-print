@@ -4,6 +4,12 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    STRUT_LEN,
+    build_strut,
+    build_tray,
+    make_hinge_pin,
+    strut_matrix,
+    tilt_matrix,
     PEG_R,
     PEG_Z,
     RAIL_W,
@@ -209,3 +215,30 @@ def test_rack_seats_hold_peg(tilt):
     seat = build_seat()
     assert seat.intersection(_peg_probe(peg_s(tilt), PEG_Z)).volume < 0.5
     assert seat.intersection(_peg_probe(peg_s(tilt) - 1.0, PEG_Z)).volume > 1.0
+
+
+@pytest.mark.parametrize("tilt", TILTS)
+def test_strut_length_matches_rack(tilt):
+    m = strut_matrix(tilt)
+    top = m @ [0, 0, 0, 1]
+    bot = m @ [0, -STRUT_LEN, 0, 1]
+    assert np.linalg.norm(top[:3] - bot[:3]) == pytest.approx(STRUT_LEN, abs=1e-6)
+    assert bot[1] == pytest.approx(peg_s(tilt), abs=1e-6)
+    assert bot[2] == pytest.approx(PEG_Z, abs=1e-6)
+
+
+@pytest.mark.parametrize("tilt", TILTS)
+def test_tray_strut_seat_hinge_no_clash(tilt):
+    tray = build_tray()
+    tray.apply_transform(tilt_matrix(tilt))
+    strut = build_strut()
+    strut.apply_transform(strut_matrix(tilt))
+    seat = build_seat()
+    assert tray.intersection(seat).volume < 1e-3
+    assert strut.intersection(seat).volume < 0.5
+    assert strut.intersection(tray).volume < 0.5
+
+
+def test_tray_strut_pin_printable():
+    for m in (build_tray(), build_strut(), make_hinge_pin()):
+        assert m.is_watertight and max(m.extents) <= 180
