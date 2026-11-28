@@ -4,6 +4,8 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    HOOK_WIDTH,
+    print_parts,
     assemble,
     screen_y,
     STRUT_LEN,
@@ -126,7 +128,8 @@ def _floating_floor_area(m):
 def _floating_islands(m, layer=0.2):
     """逐层切片，找“下面一层完全没有材料”的新区域（切片软件报的浮空区域）"""
     found, prev = [], None
-    for z in np.arange(layer / 2, m.bounds[1][2], layer):
+    # 切片高度错开 0.013：避免正好落在孔底/面上这种退化位置（截面会算错）
+    for z in np.arange(layer / 2 + 0.013, m.bounds[1][2], layer):
         s = m.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
         polys = [] if s is None else list(s.to_2D(to_2D=np.eye(4))[0].polygons_full)
         if prev is not None:
@@ -276,3 +279,40 @@ def test_seat_sweep_clears_hook():
     for yaw in range(-45, 46, 5):
         p = assemble(yaw, 0)
         assert p["seat"].intersection(p["hook"]).volume < 1e-3
+
+
+PRINT_SET = {
+    "hook",
+    "yaw_disc",
+    "seat",
+    "tray",
+    "strut",
+    "knob_yaw",
+    "knob_clamp",
+    "hinge_pin",
+    "key",
+}
+
+
+def test_print_parts_set_and_fit():
+    parts = print_parts()
+    assert set(parts) == PRINT_SET
+    for name, m in parts.items():
+        assert m.is_watertight, name
+        assert max(m.extents) <= 180, name
+        assert m.bounds[0][2] == pytest.approx(0, abs=0.01), name
+
+
+def test_print_parts_sit_flat_without_floating_floors():
+    for name, m in print_parts().items():
+        assert _bed_contact_area(m) > 200 or name in ("key", "hinge_pin"), name
+        assert _floating_floor_area(m) < 30, name
+
+
+def test_print_parts_have_no_floating_islands():
+    for name, m in print_parts().items():
+        assert _floating_islands(m) == [], name
+
+
+def test_hook_prints_on_its_side():
+    assert print_parts()["hook"].extents[2] == pytest.approx(HOOK_WIDTH, abs=0.01)

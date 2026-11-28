@@ -310,8 +310,11 @@ def build_clamp_check(actual_thickness):
 # ===== 转盘 =====
 # 转盘坐标：原点在转向轴上（装配坐标 y = YAW_AXIS_Y），z 与装配坐标相同，y 指向室外。
 DISC_H = 6.0  # 齿盘本体厚（齿之上）
-KEY = 6.0  # 齿盘顶面定位凸台边长
-KEY_H = 4.0
+KEY = (
+    5.0  # 定位块边长（单独打印，插在齿盘和转盘座的凹坑里；凹坑顶 5.4 mm 搭桥不用支撑）
+)
+KEY_H = 4.0  # 定位块伸进转盘座的深度
+DISC_POCKET = 3.0  # 齿盘顶面凹坑深
 KEY_X = 20.0
 KEY_GAP = 0.2  # 凸台与凹坑单边间隙
 SEAT_W = 128.0  # 转盘座底板 x ±64
@@ -352,7 +355,7 @@ def _yaw_matrix(yaw_deg):
 
 
 def build_yaw_disc():
-    """转向齿盘：底面齿朝下、错开半齿与挂钩齿圈啮合；顶面两个定位凸台"""
+    """转向齿盘：底面齿朝下、错开半齿与挂钩齿圈啮合；顶面两个定位凹坑"""
     gear = make_face_gear()
     gear.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
     gear.apply_transform(
@@ -361,20 +364,20 @@ def build_yaw_disc():
     gear.apply_translation([0, 0, DISC_Z0 + YAW_TOOTH_H])
     body = trimesh.creation.cylinder(radius=DISC_R, height=DISC_H, sections=128)
     body.apply_translation([0, 0, DISC_TOP - DISC_H / 2])
-    keys = [
-        _box(
-            x - KEY / 2,
-            x + KEY / 2,
-            -KEY / 2,
-            KEY / 2,
-            DISC_TOP - 0.5,
-            DISC_TOP + KEY_H,
-        )
+    disc = trimesh.boolean.union([gear, body])
+    hole = trimesh.creation.cylinder(radius=CLEAR_HOLE_D / 2, height=100, sections=64)
+    k = KEY / 2 + KEY_GAP
+    pockets = [
+        _box(x - k, x + k, -k, k, DISC_TOP - DISC_POCKET, DISC_TOP + 1)
         for x in (-KEY_X, KEY_X)
     ]
-    disc = trimesh.boolean.union([gear, body] + keys)
-    hole = trimesh.creation.cylinder(radius=CLEAR_HOLE_D / 2, height=100, sections=64)
-    return trimesh.boolean.difference([disc, hole])
+    return trimesh.boolean.difference([disc, hole] + pockets)
+
+
+def make_key():
+    """定位块：插在齿盘和转盘座的凹坑里，让两者一起转"""
+    h = DISC_POCKET + KEY_H + KEY_GAP - 0.4
+    return _box(-KEY / 2, KEY / 2, -KEY / 2, KEY / 2, 0, h)
 
 
 def _rack_profile():
@@ -470,7 +473,8 @@ def build_tray():
         xa, xb = sorted((sx * KNUCKLE_X0, sx * KNUCKLE_X1))
         parts += [
             _x_cylinder(KNUCKLE_R, xa, xb, 0, 0),
-            _box(xa, xb, 0, KNUCKLE_R, 0, KNUCKLE_R + 0.5),  # 关节连到板
+            # 关节连到板；垫块顶到板面高度，板面朝下打印时关节整段落在平台上
+            _box(xa, xb, -KNUCKLE_R, KNUCKLE_R, 0, KNUCKLE_R + TRAY_T),
         ]
         xa, xb = sorted((sx * SADDLE_X0, sx * SADDLE_X1))
         parts.append(_box(xa, xb, STRUT_LB - 8, STRUT_LB + 8, 0, KNUCKLE_R + 0.5))
@@ -568,8 +572,68 @@ def assemble(yaw_deg=0.0, tilt_deg=0, bar_thickness=BAR_THICKNESS):
     return {"hook": build_hook(), "bar": bar, **turning}
 
 
+def _to_bed(mesh):
+    """平移到打印平台：底面 z=0，xy 居中"""
+    lo, hi = mesh.bounds
+    mesh.apply_translation([-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]])
+    return mesh
+
+
+PRINT_COUNT = {"hinge_pin": 2, "key": 2}  # 其余各打 1 个
+
+
+def print_parts():
+    """所有零件，已摆好打印朝向"""
+    flip = trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0])
+    parts = {
+        # 侧放：轮廓贴平台，层线平行于轮廓，顶紧时腿不沿层线开裂
+        "hook": build_hook().apply_transform(
+            trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 1, 0])
+        ),
+        "yaw_disc": build_yaw_disc().apply_transform(flip),  # 顶面贴平台，齿朝上
+        "seat": build_seat(),  # 底板贴平台
+        "tray": build_tray().apply_transform(flip),  # 粘板的面贴平台
+        "strut": build_strut(),  # 平放
+        "knob_yaw": make_yaw_knob(),
+        "knob_clamp": make_clamp_knob(),
+        "hinge_pin": make_hinge_pin(),
+        "key": make_key(),
+    }
+    return {name: _to_bed(m) for name, m in parts.items()}
+
+
+def _hinge_pins_local():
+    """装配预览用的两颗铰链销（转盘坐标）：头在耳板外侧，螺杆朝里"""
+    pins = []
+    for sx in (-1, 1):
+        pin = make_hinge_pin()
+        pin.apply_transform(
+            trimesh.transformations.rotation_matrix(sx * -np.pi / 2, [0, 1, 0])
+        )
+        pin.apply_translation([sx * (LUG_X + LUG_T / 2 + PIN_HEAD_H), 0, HINGE_Z])
+        pins.append(pin)
+    return pins
+
+
 def main():
-    print("v2 WIP")
+    import os
+
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    for name, part in print_parts().items():
+        path = f"{OUTPUT_DIR}/{name}.stl"
+        part.export(path)
+        x, y, z = part.extents
+        n = PRINT_COUNT.get(name, 1)
+        print(
+            f"{name:10s} x{n}  {x:6.1f} x {y:6.1f} x {z:6.1f} mm  "
+            f"watertight={part.is_watertight}  -> {path}"
+        )
+    # 装配预览（转向 0°、倾角 20°，不含方钢和 KT 板）
+    p = assemble(0, 20)
+    keep = ("hook", "yaw_disc", "seat", "knob_yaw", "tray", "strut")
+    preview = trimesh.util.concatenate([p[k] for k in keep] + _hinge_pins_local())
+    preview.export(f"{OUTPUT_DIR}/assembly.stl")
+    print(f"assembly preview -> {OUTPUT_DIR}/assembly.stl")
 
 
 if __name__ == "__main__":
