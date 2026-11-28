@@ -4,6 +4,16 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    BAR_MIN,
+    BOARD_SETBACK,
+    CLAMP_HEAD_H,
+    INNER_LEG,
+    INNER_LEG_Y,
+    SEAT_Z0,
+    SHELF_TOP,
+    THREAD_PITCH,
+    YAW_HOLE_DEPTH,
+    make_key,
     HOOK_WIDTH,
     print_parts,
     assemble,
@@ -172,10 +182,6 @@ def test_clamp_fits_and_reaches(t):
     assert inner_face - hook.bounds[0][1] <= 18.0  # 挂钩凸出 ≤ 18
 
 
-def test_clamp_protrusion_is_16():
-    assert CLAMP_PROTRUSION == pytest.approx(16.0)
-
-
 def _peg_probe(y, z):
     """两根只跨过导轨的 Ø8 短销（转盘坐标），与撑杆真实短销同长"""
     pegs = []
@@ -316,3 +322,47 @@ def test_print_parts_have_no_floating_islands():
 
 def test_hook_prints_on_its_side():
     assert print_parts()["hook"].extents[2] == pytest.approx(HOOK_WIDTH, abs=0.01)
+
+
+def test_rack_teeth_thick_enough():
+    # 相邻卡座之间的挡齿底宽 ≥ 2 mm（≥ 5 道 0.4 线），否则打不出来或一推就断
+    s = [peg_s(t) for t in TILTS]
+    assert min(b - a for a, b in zip(s, s[1:])) - 2 * PEG_R >= 2.0
+
+
+def test_clamp_has_travel_on_thinnest_bar():
+    # 最薄的方钢：螺丝尖刚贴住时，旋钮头离内腿外面还有 ≥ 1 mm，能继续拧紧
+    hook, bar, screw = build_clamp_check(BAR_MIN)
+    head_inner = screw.bounds[0][1] + CLAMP_HEAD_H
+    assert (INNER_LEG_Y - INNER_LEG) - head_inner >= 1.0
+
+
+def test_tray_inner_edge_locates_board():
+    # 板托平板内边就在 BOARD_SETBACK：KT 板对齐板托内边粘，离窗纱的余量才成立
+    sec = build_tray().section(plane_origin=[0, 0, 0], plane_normal=[1, 0, 0])
+    assert sec.bounds[0][1] == pytest.approx(BOARD_SETBACK, abs=0.01)
+
+
+@pytest.mark.parametrize("yaw", [-45, 0, 45])
+def test_screws_fit_their_threads(yaw):
+    p = assemble(yaw, 20)
+    assert p["knob_yaw"].intersection(p["hook"]).volume < 1e-3
+    assert p["hinge_pins"].intersection(p["seat"]).volume < 1e-3
+    for other in ("tray", "strut", "board"):
+        assert p["hinge_pins"].intersection(p[other]).volume < 1e-3, other
+
+
+def test_yaw_knob_engages_after_loosening():
+    # 拧松一圈半让齿脱开后，螺杆仍有 ≥ 6 mm 拧在托架里；拧到底也不顶到盲孔底
+    tip = assemble(0, 0)["knob_yaw"].bounds[0][2]
+    assert tip >= SHELF_TOP - 1 - YAW_HOLE_DEPTH + 1
+    assert SHELF_TOP - (tip + 1.5 * THREAD_PITCH) >= 6.0
+
+
+def test_keys_fit_and_stay_engaged_when_loosened():
+    p = assemble(0, 0)
+    assert p["keys"].intersection(p["seat"]).volume < 1e-3
+    assert p["keys"].intersection(p["yaw_disc"]).volume < 1e-3
+    # 拧松一圈半、座抬起 3.75 mm，定位块仍插在座的凹坑里 ≥ 1 mm
+    lift = 1.5 * THREAD_PITCH
+    assert p["keys"].bounds[1][2] - (SEAT_Z0 + lift) >= 1.0

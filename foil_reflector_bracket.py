@@ -18,6 +18,7 @@ THREAD_MAJOR = 12.0  # 螺纹大径
 THREAD_PITCH = 2.5  # 螺距
 THREAD_DEPTH_RATIO = 0.6  # 牙深 = 0.6 × 螺距
 THREAD_CLEARANCE = 0.3  # 内螺纹径向间隙
+THREAD_FLAT = 0.155  # 牙顶/牙底平台各占螺距的比例
 ROOF_HALF_ANGLE = 70.0  # 水平螺纹孔顶部去牙的半角（两侧各 70°，留下 220° 的牙）
 
 # ===== 转向端面齿 =====
@@ -36,7 +37,7 @@ KNOB_GRIPS = 12  # 防滑凹槽数
 
 def _thread_profile(u):
     """单个螺距内的牙型（0~1），60° 牙型，牙顶/牙底各留平台"""
-    flat = 0.155
+    flat = THREAD_FLAT
     rise = 0.5 - flat
     u = np.mod(u, 1.0)
     f = np.zeros_like(u)
@@ -228,7 +229,8 @@ CLAMP_Z = -30.0  # 顶紧螺丝高度
 CLAMP_KNOB_D = 30.0
 CLAMP_HEAD_H = 5.0  # 扁轮旋钮头厚
 # 螺杆要穿过内腿，再顶到最薄（BAR_MIN）的方钢
-CLAMP_SHANK = INNER_LEG + (HOOK_CAVITY - BAR_MIN)  # 11
+# 再多 1.5 mm：最薄的方钢上螺丝尖贴住时，旋钮头离内腿还有行程可以拧紧
+CLAMP_SHANK = INNER_LEG + (HOOK_CAVITY - BAR_MIN) + 1.5  # 12.5
 CLAMP_PROTRUSION = CLAMP_SHANK + CLAMP_HEAD_H  # 顶紧后旋钮头外表面到方钢内侧面 16 mm
 SHELF_TOP = 12.0  # 托架顶面（齿盘基面）
 SHELF_BOT = -6.0
@@ -313,17 +315,17 @@ DISC_H = 6.0  # 齿盘本体厚（齿之上）
 KEY = (
     5.0  # 定位块边长（单独打印，插在齿盘和转盘座的凹坑里；凹坑顶 5.4 mm 搭桥不用支撑）
 )
-KEY_H = 4.0  # 定位块伸进转盘座的深度
+KEY_H = 6.0  # 定位块伸进转盘座的深度：大于拧松一圈半的抬起量 3.75，座抬起时定位块不脱出
 DISC_POCKET = 3.0  # 齿盘顶面凹坑深
 KEY_X = 20.0
 KEY_GAP = 0.2  # 凸台与凹坑单边间隙
 SEAT_W = 128.0  # 转盘座底板 x ±64
 SEAT_Y0, SEAT_Y1 = -16.0, 56.0
-SEAT_T = 5.0
+SEAT_T = 8.0  # 凹坑 6.2 深，顶上留 1.8
 LUG_X, LUG_T, LUG_R = 40.0, 10.0, 12.0  # 铰链耳板中心 x=±40
 RAIL_X, RAIL_W = 60.0, 8.0  # 卡座导轨中心 x=±60
 RACK_TOOTH = 4.0  # 卡座挡墙高
-PEG_R = 4.0  # 撑杆下端短销半径
+PEG_R = 3.0  # 撑杆下端短销半径：Ø6，相邻卡座之间的挡齿底宽才 ≥ 2 mm
 STRUT_LB = 120.0  # 撑杆上端离铰链轴（沿板）
 STRUT_LEN = 135.0
 STRUT_DROP = 48.0  # 卡座短销中心低于铰链轴
@@ -467,21 +469,29 @@ def tilt_matrix(tilt_deg):
 
 def build_tray():
     """板托：粘 KT 板的平板 + 两个铰链关节 + 两个朝下开口的撑杆鞍座"""
-    plate = _box(-TRAY_HALF_W, TRAY_HALF_W, 0, TRAY_LEN, KNUCKLE_R, KNUCKLE_R + TRAY_T)
+    # 平板内边就在 BOARD_SETBACK：KT 板内边对齐平板内边粘，离窗纱的余量靠这个定位
+    plate = _box(
+        -TRAY_HALF_W,
+        TRAY_HALF_W,
+        BOARD_SETBACK,
+        BOARD_SETBACK + TRAY_LEN,
+        KNUCKLE_R,
+        KNUCKLE_R + TRAY_T,
+    )
     parts = [plate]
     for sx in (-1, 1):
         xa, xb = sorted((sx * KNUCKLE_X0, sx * KNUCKLE_X1))
         parts += [
             _x_cylinder(KNUCKLE_R, xa, xb, 0, 0),
             # 关节连到板；垫块顶到板面高度，板面朝下打印时关节整段落在平台上
-            _box(xa, xb, -KNUCKLE_R, KNUCKLE_R, 0, KNUCKLE_R + TRAY_T),
+            _box(xa, xb, -KNUCKLE_R, BOARD_SETBACK + 1, 0, KNUCKLE_R + TRAY_T),
         ]
         xa, xb = sorted((sx * SADDLE_X0, sx * SADDLE_X1))
         parts.append(_box(xa, xb, STRUT_LB - 8, STRUT_LB + 8, 0, KNUCKLE_R + 0.5))
     tray = trimesh.boolean.union(parts)
     cuts = [_x_cylinder(CLEAR_HOLE_D / 2, -LUG_X, LUG_X, 0, 0, sections=64)]
     cuts.append(
-        _x_cylinder(PEG_R + 0.2, -SADDLE_X1 - 1, SADDLE_X1 + 1, STRUT_LB, 0, 64)
+        _x_cylinder(STRUT_BAR / 2 + 0.2, -SADDLE_X1 - 1, SADDLE_X1 + 1, STRUT_LB, 0, 64)
     )
     for sx in (-1, 1):
         # 耳板圆头（半径 LUG_R）伸进板底高度，板在耳板那段挖圆形缺口
@@ -549,11 +559,58 @@ def make_yaw_knob():
     return make_knob_screw(YAW_SHANK)
 
 
-def assemble(yaw_deg=0.0, tilt_deg=0, bar_thickness=BAR_THICKNESS):
-    """按转向角、倾角装配，返回各零件（装配坐标）"""
+def _yaw_knob_local(yaw_deg):
+    """转向旋钮（转盘坐标）：头压在座顶面，螺纹相位与挂钩盲孔一致。
+
+    旋钮倒装后螺纹走向反过来，相位取负，再补一个平台宽（THREAD_FLAT 圈）；
+    旋钮不随转盘转，所以抵消转向角（倒装后绕 z 的转向相反，故用加号）。
+    """
+    rod_start = SEAT_TOP + 1  # 螺纹杆起点（旋钮局部 z = KNOB_H - 1）
+    cutter_start = SHELF_TOP - 1 - YAW_HOLE_DEPTH
+    turns = THREAD_FLAT - (rod_start - cutter_start) / THREAD_PITCH
     knob = make_yaw_knob()
+    knob.apply_transform(
+        trimesh.transformations.rotation_matrix(
+            2 * np.pi * turns + np.radians(yaw_deg), [0, 0, 1]
+        )
+    )
     knob.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
     knob.apply_translation([0, 0, SEAT_TOP + KNOB_H])
+    return knob
+
+
+def _hinge_pins_local():
+    """两颗铰链销（转盘坐标）：头在耳板外侧，螺杆朝里，螺纹相位与耳板孔一致"""
+    pins = []
+    for sx in (-1, 1):
+        head_x = sx * (LUG_X + LUG_T / 2 + PIN_HEAD_H)
+        cutter_x0 = sx * LUG_X - LUG_T / 2 - 1
+        pin = make_hinge_pin()
+        pin.apply_transform(
+            trimesh.transformations.rotation_matrix(
+                2 * np.pi * ((head_x - cutter_x0) / THREAD_PITCH), [0, 0, 1]
+            )
+        )
+        pin.apply_transform(
+            trimesh.transformations.rotation_matrix(sx * -np.pi / 2, [0, 1, 0])
+        )
+        pin.apply_translation([head_x, 0, HINGE_Z])
+        pins.append(pin)
+    return trimesh.util.concatenate(pins)
+
+
+def _keys_local():
+    """两块定位块（转盘坐标），底面落在齿盘凹坑底"""
+    keys = []
+    for x in (-KEY_X, KEY_X):
+        k = make_key()
+        k.apply_translation([x, 0, DISC_TOP - DISC_POCKET])
+        keys.append(k)
+    return trimesh.util.concatenate(keys)
+
+
+def assemble(yaw_deg=0.0, tilt_deg=0, bar_thickness=BAR_THICKNESS):
+    """按转向角、倾角装配，返回各零件（装配坐标）"""
     tray, board, strut = build_tray(), board_mesh(), build_strut()
     tray.apply_transform(tilt_matrix(tilt_deg))
     board.apply_transform(tilt_matrix(tilt_deg))
@@ -561,7 +618,9 @@ def assemble(yaw_deg=0.0, tilt_deg=0, bar_thickness=BAR_THICKNESS):
     turning = {
         "yaw_disc": build_yaw_disc(),
         "seat": build_seat(),
-        "knob_yaw": knob,
+        "keys": _keys_local(),
+        "knob_yaw": _yaw_knob_local(yaw_deg),
+        "hinge_pins": _hinge_pins_local(),
         "tray": tray,
         "board": board,
         "strut": strut,
@@ -602,19 +661,6 @@ def print_parts():
     return {name: _to_bed(m) for name, m in parts.items()}
 
 
-def _hinge_pins_local():
-    """装配预览用的两颗铰链销（转盘坐标）：头在耳板外侧，螺杆朝里"""
-    pins = []
-    for sx in (-1, 1):
-        pin = make_hinge_pin()
-        pin.apply_transform(
-            trimesh.transformations.rotation_matrix(sx * -np.pi / 2, [0, 1, 0])
-        )
-        pin.apply_translation([sx * (LUG_X + LUG_T / 2 + PIN_HEAD_H), 0, HINGE_Z])
-        pins.append(pin)
-    return pins
-
-
 def main():
     import os
 
@@ -630,8 +676,17 @@ def main():
         )
     # 装配预览（转向 0°、倾角 20°，不含方钢和 KT 板）
     p = assemble(0, 20)
-    keep = ("hook", "yaw_disc", "seat", "knob_yaw", "tray", "strut")
-    preview = trimesh.util.concatenate([p[k] for k in keep] + _hinge_pins_local())
+    keep = (
+        "hook",
+        "yaw_disc",
+        "seat",
+        "keys",
+        "knob_yaw",
+        "hinge_pins",
+        "tray",
+        "strut",
+    )
+    preview = trimesh.util.concatenate([p[k] for k in keep])
     preview.export(f"{OUTPUT_DIR}/assembly.stl")
     print(f"assembly preview -> {OUTPUT_DIR}/assembly.stl")
 
