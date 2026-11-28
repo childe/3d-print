@@ -530,6 +530,44 @@ def make_hinge_pin():
     return make_knob_screw(PIN_SHANK, PIN_KNOB_D, PIN_HEAD_H)
 
 
+# ===== 装配 =====
+# 转向旋钮：头压在转盘座顶面，螺杆穿过座和齿盘，拧进挂钩托架的盲孔
+YAW_SHANK = (SEAT_TOP - SHELF_TOP) + YAW_HOLE_DEPTH - 2
+OUTPUT_DIR = "output/foil_bracket"
+
+
+def screen_y(bar_thickness=BAR_THICKNESS):
+    """窗纱平面的 y（装配坐标）"""
+    return (BAR_THICKNESS - bar_thickness) - SCREEN_GAP
+
+
+def make_yaw_knob():
+    return make_knob_screw(YAW_SHANK)
+
+
+def assemble(yaw_deg=0.0, tilt_deg=0, bar_thickness=BAR_THICKNESS):
+    """按转向角、倾角装配，返回各零件（装配坐标）"""
+    knob = make_yaw_knob()
+    knob.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+    knob.apply_translation([0, 0, SEAT_TOP + KNOB_H])
+    tray, board, strut = build_tray(), board_mesh(), build_strut()
+    tray.apply_transform(tilt_matrix(tilt_deg))
+    board.apply_transform(tilt_matrix(tilt_deg))
+    strut.apply_transform(strut_matrix(tilt_deg))
+    turning = {
+        "yaw_disc": build_yaw_disc(),
+        "seat": build_seat(),
+        "knob_yaw": knob,
+        "tray": tray,
+        "board": board,
+        "strut": strut,
+    }
+    for m in turning.values():
+        m.apply_transform(_yaw_matrix(yaw_deg))
+    bar = _box(-200, 200, BAR_THICKNESS - bar_thickness, BAR_THICKNESS, -100, 0)
+    return {"hook": build_hook(), "bar": bar, **turning}
+
+
 def main():
     print("v2 WIP")
 

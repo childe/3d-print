@@ -4,6 +4,8 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    assemble,
+    screen_y,
     STRUT_LEN,
     build_strut,
     build_tray,
@@ -242,3 +244,35 @@ def test_tray_strut_seat_hinge_no_clash(tilt):
 def test_tray_strut_pin_printable():
     for m in (build_tray(), build_strut(), make_hinge_pin()):
         assert m.is_watertight and max(m.extents) <= 180
+
+
+GRID = [(y, t) for y in (-45, -30, 0, 30, 45) for t in TILTS]
+
+
+@pytest.mark.parametrize("yaw, tilt", GRID)
+def test_moving_parts_clear(yaw, tilt):
+    p = assemble(yaw, tilt)
+    for a in ("board", "tray", "strut"):
+        for b in ("hook", "bar", "knob_yaw", "yaw_disc"):
+            assert p[a].intersection(p[b]).volume < 1e-3, (a, b)
+    assert p["board"].intersection(p["seat"]).volume < 1e-3
+    assert p["board"].intersection(p["strut"]).volume < 1e-3
+
+
+@pytest.mark.parametrize("t", [54.0, 55.0, 57.0])
+@pytest.mark.parametrize("yaw, tilt", GRID)
+def test_board_clears_screen(yaw, tilt, t):
+    p = assemble(yaw, tilt, t)
+    assert p["board"].bounds[0][1] - screen_y(t) >= 20.0
+
+
+@pytest.mark.parametrize("tilt", TILTS)
+def test_strut_clears_yaw_knob(tilt):
+    p = assemble(0, tilt)
+    assert p["strut"].intersection(p["knob_yaw"]).volume < 1e-3
+
+
+def test_seat_sweep_clears_hook():
+    for yaw in range(-45, 46, 5):
+        p = assemble(yaw, 0)
+        assert p["seat"].intersection(p["hook"]).volume < 1e-3
