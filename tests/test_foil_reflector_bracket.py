@@ -4,6 +4,8 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    STRUT_LONG_LEN,
+    strut_tilt,
     BAR_MIN,
     BOARD_SETBACK,
     CLAMP_HEAD_H,
@@ -293,6 +295,7 @@ PRINT_SET = {
     "seat",
     "tray",
     "strut",
+    "strut_long",
     "knob_yaw",
     "knob_clamp",
     "hinge_pin",
@@ -366,3 +369,29 @@ def test_keys_fit_and_stay_engaged_when_loosened():
     # 拧松一圈半、座抬起 3.75 mm，定位块仍插在座的凹坑里 ≥ 1 mm
     lift = 1.5 * THREAD_PITCH
     assert p["keys"].bounds[1][2] - (SEAT_Z0 + lift) >= 1.0
+
+
+@pytest.mark.parametrize("notch", TILTS)
+def test_standard_strut_tilt_equals_notch(notch):
+    assert strut_tilt(notch) == pytest.approx(notch, abs=1e-6)
+
+
+def test_long_strut_fills_in_between():
+    # 加长撑杆落在同一档卡座，倾角比标准撑杆大约 5°，两根换着用约每 5° 一档
+    for notch in TILTS:
+        assert 3.5 <= strut_tilt(notch, STRUT_LONG_LEN) - notch <= 6.0, notch
+
+
+@pytest.mark.parametrize("yaw", [-45, 0, 45])
+@pytest.mark.parametrize("notch", TILTS)
+def test_long_strut_clears_everything(yaw, notch):
+    p = assemble(yaw, notch, strut_len=STRUT_LONG_LEN)
+    for a in ("board", "tray", "strut"):
+        for b in ("hook", "bar", "knob_yaw", "yaw_disc", "hinge_pins"):
+            assert p[a].intersection(p[b]).volume < 1e-3, (a, b)
+    assert p["board"].intersection(p["seat"]).volume < 1e-3
+    assert p["strut"].intersection(p["seat"]).volume < 0.5
+    assert p["strut"].intersection(p["tray"]).volume < 0.5
+    for t in (54.0, 57.0):
+        q = assemble(yaw, notch, t, strut_len=STRUT_LONG_LEN)
+        assert q["board"].bounds[0][1] - screen_y(t) >= 20.0

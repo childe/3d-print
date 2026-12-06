@@ -328,6 +328,8 @@ RACK_TOOTH = 4.0  # 卡座挡墙高
 PEG_R = 3.0  # 撑杆下端短销半径：Ø6，相邻卡座之间的挡齿底宽才 ≥ 2 mm
 STRUT_LB = 120.0  # 撑杆上端离铰链轴（沿板）
 STRUT_LEN = 135.0
+# 加长撑杆：落在同一档卡座，倾角约多 5°（约 5/15/25/35/44°），与标准撑杆换着用
+STRUT_LONG_LEN = 138.6
 STRUT_DROP = 48.0  # 卡座短销中心低于铰链轴
 TILTS = (0, 10, 20, 30, 40)  # 前后倾斜五档
 YAW_MAX = 45  # 左右 ±45°，每 5° 一格
@@ -514,26 +516,43 @@ def board_mesh():
     )
 
 
-def build_strut():
-    """撑杆（局部坐标）：上横梁沿 x 过原点，两腿沿 -y，下端短销中心在 y = -STRUT_LEN"""
+def build_strut(length=STRUT_LEN):
+    """撑杆（局部坐标）：上横梁沿 x 过原点，两腿沿 -y，下端短销中心在 y = -length"""
     r = STRUT_BAR / 2
     x_out = STRUT_LEG_X + r
     parts = [_x_cylinder(r, -x_out, x_out, 0, 0)]
     for sx in (-1, 1):
         xa, xb = sorted((sx * (STRUT_LEG_X - r), sx * x_out))
-        parts.append(_box(xa, xb, -STRUT_LEN, 0, -r, r))
+        parts.append(_box(xa, xb, -length, 0, -r, r))
         # 短销：从腿往里伸过导轨
         xa, xb = sorted((sx * (RAIL_X - RAIL_W / 2 - 1), sx * x_out))
-        parts.append(_x_cylinder(PEG_R, xa, xb, -STRUT_LEN, 0))
+        parts.append(_x_cylinder(PEG_R, xa, xb, -length, 0))
     return trimesh.boolean.union(parts)
 
 
-def strut_matrix(tilt_deg):
-    """撑杆局部 → 转盘坐标：上横梁挂在板托鞍座，短销落在对应卡座"""
+def _strut_top(tilt_deg):
     a = np.radians(tilt_deg)
-    top = np.array([0, STRUT_LB * np.cos(a), HINGE_Z + STRUT_LB * np.sin(a)])
-    peg = np.array([0, peg_s(tilt_deg), PEG_Z])
-    d = (top - peg) / STRUT_LEN  # 局部 +y 方向
+    return np.array([0, STRUT_LB * np.cos(a), HINGE_Z + STRUT_LB * np.sin(a)])
+
+
+def strut_tilt(notch, length=STRUT_LEN):
+    """撑杆短销落在第 notch 档卡座（按标准撑杆的倾角命名 0/10/…/40）时板的倾角"""
+    peg = np.array([0, peg_s(notch), PEG_Z])
+    lo, hi = -30.0, 80.0  # 倾角越大，撑杆上端离卡座越远：二分求长度刚好等于 length
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if np.linalg.norm(_strut_top(mid) - peg) < length:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def strut_matrix(notch, length=STRUT_LEN):
+    """撑杆局部 → 转盘坐标：短销落在第 notch 档卡座，上横梁挂在板托鞍座"""
+    top = _strut_top(strut_tilt(notch, length))
+    peg = np.array([0, peg_s(notch), PEG_Z])
+    d = (top - peg) / length  # 局部 +y 方向
     m = trimesh.transformations.rotation_matrix(np.arctan2(d[2], d[1]), [1, 0, 0])
     m[:3, 3] = top
     return m
@@ -609,12 +628,17 @@ def _keys_local():
     return trimesh.util.concatenate(keys)
 
 
-def assemble(yaw_deg=0.0, tilt_deg=0, bar_thickness=BAR_THICKNESS):
-    """按转向角、倾角装配，返回各零件（装配坐标）"""
-    tray, board, strut = build_tray(), board_mesh(), build_strut()
-    tray.apply_transform(tilt_matrix(tilt_deg))
-    board.apply_transform(tilt_matrix(tilt_deg))
-    strut.apply_transform(strut_matrix(tilt_deg))
+def assemble(yaw_deg=0.0, notch=0, bar_thickness=BAR_THICKNESS, strut_len=STRUT_LEN):
+    """按转向角、卡座档位装配，返回各零件（装配坐标）。
+
+    notch：撑杆短销落在哪一档卡座，按标准撑杆的倾角命名（0/10/…/40）；
+    用标准撑杆时板的倾角就是 notch，用加长撑杆时由 strut_tilt 算出。
+    """
+    tilt = strut_tilt(notch, strut_len)
+    tray, board, strut = build_tray(), board_mesh(), build_strut(strut_len)
+    tray.apply_transform(tilt_matrix(tilt))
+    board.apply_transform(tilt_matrix(tilt))
+    strut.apply_transform(strut_matrix(notch, strut_len))
     turning = {
         "yaw_disc": build_yaw_disc(),
         "seat": build_seat(),
@@ -653,6 +677,7 @@ def print_parts():
         "seat": build_seat(),  # 底板贴平台
         "tray": build_tray().apply_transform(flip),  # 粘板的面贴平台
         "strut": build_strut(),  # 平放
+        "strut_long": build_strut(STRUT_LONG_LEN),
         "knob_yaw": make_yaw_knob(),
         "knob_clamp": make_clamp_knob(),
         "hinge_pin": make_hinge_pin(),
