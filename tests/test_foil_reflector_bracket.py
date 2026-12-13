@@ -5,6 +5,8 @@ from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
     CLIP_OPEN,
+    STRUT_Z,
+    build_tray_strut,
     LIP_Z0,
     RACK_TOOTH,
     STRUT_BAR,
@@ -213,8 +215,8 @@ def _peg_probe(y, z):
 
 def test_peg_positions_spread_enough():
     s = [peg_s(t) for t in TILTS]
-    assert s[0] == pytest.approx(-6.2, abs=0.1) and s[-1] == pytest.approx(
-        41.3, abs=0.1
+    assert s[0] == pytest.approx(-7.4, abs=0.1) and s[-1] == pytest.approx(
+        41.2, abs=0.1
     )
     assert all(b - a >= 2 * PEG_R for a, b in zip(s, s[1:]))  # 相邻卡座放得下一根短销
 
@@ -309,9 +311,8 @@ PRINT_SET = {
     "hook",
     "yaw_disc",
     "seat",
-    "tray",
-    "strut",
-    "strut_long",
+    "tray_strut",
+    "tray_strut_long",
     "knob_yaw",
     "knob_clamp",
     "hinge_pin",
@@ -415,18 +416,19 @@ def test_long_strut_clears_everything(yaw, notch):
 
 # ===== 撑杆防脱：板托卡扣 + 导轨封顶槽道 =====
 def _crossbar_probe(z):
-    """撑杆上横梁（铰链坐标），中心在 y = STRUT_LB、高 z"""
+    """撑杆上横梁（铰链坐标），从装配位置沿板的法向挪 z"""
     c = trimesh.creation.cylinder(radius=STRUT_BAR / 2, height=120, sections=64)
     c.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
-    c.apply_translation([0, STRUT_LB, z])
+    c.apply_translation([0, STRUT_LB, STRUT_Z + z])
     return c
 
 
-def test_tray_clip_holds_crossbar():
+def test_tray_tube_holds_crossbar():
     tray = build_tray()
-    # 装到位时横梁不嵌进卡扣；往开口方向退 2 mm 就被卡扣唇挡住
+    # 横梁在套管里不碰管壁；往开口（粘 KT 板那面）挪 2 mm 被唇挡住，往反方向挪也被管底挡住
     assert tray.intersection(_crossbar_probe(0)).volume < 1e-3
-    assert tray.intersection(_crossbar_probe(-2.0)).volume > 5.0
+    assert tray.intersection(_crossbar_probe(2.0)).volume > 5.0
+    assert tray.intersection(_crossbar_probe(-1.5)).volume > 5.0
     # 开口比横梁窄，按进去要撑开卡扣唇；但每边只撑 ≤ 0.4 mm，PLA 不会裂
     assert CLIP_OPEN < STRUT_BAR
     assert (STRUT_BAR - CLIP_OPEN) / 2 <= 0.4
@@ -458,3 +460,24 @@ def test_channel_open_only_at_outer_end():
 
 def test_lip_height_matches_tooth():
     assert LIP_Z0 - (PEG_Z + RACK_TOOTH + PEG_R) == pytest.approx(0.6, abs=1e-6)
+
+
+# ===== 板托和撑杆一体打印 =====
+@pytest.mark.parametrize("length", [STRUT_LEN, STRUT_LONG_LEN])
+def test_one_piece_print_has_clearance(length):
+    tray, strut = build_tray_strut(length)
+    # 一起打印时两者不粘：横梁四周留 ≥ 0.3 mm，其余部分不相碰
+    assert tray.intersection(strut).volume < 1e-3
+    c = trimesh.creation.cylinder(radius=STRUT_BAR / 2 + 0.3, height=100, sections=96)
+    c.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    c.apply_translation([0, STRUT_LB, STRUT_Z])
+    assert tray.intersection(c).volume < 1e-3
+
+
+def test_one_piece_strut_lies_on_bed():
+    # 一体件翻面打印：板面和撑杆都贴在打印平台上，撑杆不用支撑
+    m = print_parts()["tray_strut"]
+    parts = m.split(only_watertight=False)
+    assert len(parts) == 2
+    for p in parts:
+        assert p.bounds[0][2] == pytest.approx(0, abs=0.01)

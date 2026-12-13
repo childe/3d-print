@@ -327,9 +327,9 @@ RAIL_X, RAIL_W = 60.0, 8.0  # 卡座导轨中心 x=±60
 RACK_TOOTH = 4.0  # 卡座挡墙高
 PEG_R = 3.0  # 撑杆下端短销半径：Ø6，相邻卡座之间的挡齿底宽才 ≥ 2 mm
 STRUT_LB = 120.0  # 撑杆上端离铰链轴（沿板）
-STRUT_LEN = 135.0
+STRUT_LEN = 140.0
 # 加长撑杆：落在同一档卡座，倾角约多 5°（约 5/15/25/35/44°），与标准撑杆换着用
-STRUT_LONG_LEN = 138.6
+STRUT_LONG_LEN = 143.6
 STRUT_DROP = 48.0  # 卡座短销中心低于铰链轴
 TILTS = (0, 10, 20, 30, 40)  # 前后倾斜五档
 YAW_MAX = 45  # 左右 ±45°，每 5° 一格
@@ -352,10 +352,8 @@ PEG_TIP_GAP = 0.6  # 短销末端到内侧墙面
 
 def peg_s(tilt_deg):
     """倾角 tilt 时撑杆短销中心离转向轴的水平距离（+ 为室外）"""
-    a = np.radians(tilt_deg)
-    return STRUT_LB * np.cos(a) - np.sqrt(
-        STRUT_LEN**2 - (STRUT_LB * np.sin(a) + STRUT_DROP) ** 2
-    )
+    top = _strut_top(tilt_deg)
+    return top[1] - np.sqrt(STRUT_LEN**2 - (top[2] - PEG_Z) ** 2)
 
 
 def _yaw_matrix(yaw_deg):
@@ -472,19 +470,21 @@ def build_seat():
 # 铰链坐标：原点在铰链轴上，y 指向室外（沿板），z 向上；外边抬高 φ = 绕 x 轴转 +φ。
 KNUCKLE_R = 10.0  # 板托铰链关节半径
 TRAY_T = 4.0
-TRAY_LEN = 150.0  # 板托沿板方向长度（托住 KT 板内半边，撑杆挂点在 120）
+TRAY_LEN = 135.0  # 板托沿板方向长度：撑杆折叠平放在旁边一起打印，总长要 ≤ 180
 TRAY_HALF_W = 50.0
 KNUCKLE_X1 = LUG_X - LUG_T / 2 - 0.4  # 关节外端面，与耳板留 0.4
 KNUCKLE_X0 = KNUCKLE_X1 - 9.6
-SADDLE_X0, SADDLE_X1 = 40.0, 50.0  # 撑杆上横梁的卡扣
-CLIP_WALL = 1.6  # 卡扣唇厚：薄才撑得开
-CLIP_OPEN = 7.4  # 卡扣开口：比横梁 Ø8 窄 0.6，按进去咔一声，往下拉不出来
+TUBE_GAP = 0.4  # 横梁与套管的径向间隙：一体打印后能转
+TUBE_WALL = 2.5  # 套管壁厚
+CLIP_OPEN = 7.4  # 套管开口：比横梁 Ø8 窄，粘 KT 板之前横梁也掉不出来
 BOARD_SIZE = 300.0
 BOARD_THICK = 5.0
 # KT 板内边相对铰链轴往外让：板顶面高出铰链轴 19，抬 40° 时内边才不往窗纱方向移
 BOARD_SETBACK = 16.0
 BOARD_Z0 = KNUCKLE_R + TRAY_T
 STRUT_BAR = 8.0  # 撑杆腿截面边长
+# 横梁中心离铰链轴的高度：横梁表面与板面齐平，一体打印时横梁躺在打印平台上
+STRUT_Z = KNUCKLE_R + TRAY_T - STRUT_BAR / 2
 STRUT_LEG_X = RAIL_X + RAIL_W / 2 + 0.5 + STRUT_BAR / 2  # 腿中心，与导轨外侧留 0.5
 PIN_KNOB_D = 20.0
 PIN_HEAD_H = 6.0
@@ -499,7 +499,7 @@ def tilt_matrix(tilt_deg):
 
 
 def build_tray():
-    """板托：粘 KT 板的平板 + 两个铰链关节 + 两个包住撑杆上横梁的卡扣"""
+    """板托：粘 KT 板的平板 + 两个铰链关节 + 包住撑杆上横梁的整宽套管"""
     # 平板内边就在 BOARD_SETBACK：KT 板内边对齐平板内边粘，离窗纱的余量靠这个定位
     plate = _box(
         -TRAY_HALF_W,
@@ -517,26 +517,30 @@ def build_tray():
             # 关节连到板；垫块顶到板面高度，板面朝下打印时关节整段落在平台上
             _box(xa, xb, -KNUCKLE_R, BOARD_SETBACK + 1, 0, KNUCKLE_R + TRAY_T),
         ]
-        xa, xb = sorted((sx * SADDLE_X0, sx * SADDLE_X1))
-        parts.append(_box(xa, xb, STRUT_LB - 8, STRUT_LB + 8, 0, KNUCKLE_R + 0.5))
-        # 卡扣唇：在横梁下方再包住一段，只留比横梁窄的开口
-        parts.append(
-            _x_cylinder(STRUT_BAR / 2 + 0.2 + CLIP_WALL, xa, xb, STRUT_LB, 0, 96)
+    # 横梁套管：沿整个板宽，包住横梁；开口朝粘 KT 板的那面，粘上 KT 板后横梁出不来
+    tube_r = STRUT_BAR / 2 + TUBE_GAP + TUBE_WALL
+    parts.append(
+        _box(
+            -TRAY_HALF_W,
+            TRAY_HALF_W,
+            STRUT_LB - tube_r,
+            STRUT_LB + tube_r,
+            STRUT_Z - tube_r,
+            KNUCKLE_R + TRAY_T,
         )
+    )
     tray = trimesh.boolean.union(parts)
     cuts = [_x_cylinder(CLEAR_HOLE_D / 2, -LUG_X, LUG_X, 0, 0, sections=64)]
-    cuts.append(
-        _x_cylinder(STRUT_BAR / 2 + 0.2, -SADDLE_X1 - 1, SADDLE_X1 + 1, STRUT_LB, 0, 64)
-    )
-    open_r = STRUT_BAR / 2 + 0.2 + CLIP_WALL + 1
+    cuts.append(_x_cylinder(STRUT_BAR / 2 + TUBE_GAP, -100, 100, STRUT_LB, STRUT_Z, 96))
+    # 开口：一体打印时横梁就躺在这条缝里的打印平台上
     cuts.append(
         _box(
-            -SADDLE_X1 - 1,
-            SADDLE_X1 + 1,
+            -100,
+            100,
             STRUT_LB - CLIP_OPEN / 2,
             STRUT_LB + CLIP_OPEN / 2,
-            -open_r,
-            0,
+            STRUT_Z,
+            KNUCKLE_R + TRAY_T + 1,
         )
     )
     for sx in (-1, 1):
@@ -575,8 +579,8 @@ def build_strut(length=STRUT_LEN):
 
 
 def _strut_top(tilt_deg):
-    a = np.radians(tilt_deg)
-    return np.array([0, STRUT_LB * np.cos(a), HINGE_Z + STRUT_LB * np.sin(a)])
+    """倾角 tilt 时撑杆上横梁中心（转盘坐标）"""
+    return (tilt_matrix(tilt_deg) @ [0, STRUT_LB, STRUT_Z, 1])[:3]
 
 
 def strut_tilt(notch, length=STRUT_LEN):
@@ -600,6 +604,13 @@ def strut_matrix(notch, length=STRUT_LEN):
     m = trimesh.transformations.rotation_matrix(np.arctan2(d[2], d[1]), [1, 0, 0])
     m[:3, 3] = top
     return m
+
+
+def build_tray_strut(length=STRUT_LEN):
+    """一体打印用：板托 + 折叠平放的撑杆（铰链坐标），横梁已在套管里。返回 (板托, 撑杆)"""
+    strut = build_strut(length)
+    strut.apply_translation([0, STRUT_LB, STRUT_Z])  # 腿朝铰链方向，与板面平行
+    return build_tray(), strut
 
 
 def make_hinge_pin():
@@ -719,9 +730,13 @@ def print_parts():
         ),
         "yaw_disc": build_yaw_disc().apply_transform(flip),  # 顶面贴平台，齿朝上
         "seat": build_seat(),  # 底板贴平台
-        "tray": build_tray().apply_transform(flip),  # 粘板的面贴平台
-        "strut": build_strut(),  # 平放
-        "strut_long": build_strut(STRUT_LONG_LEN),
+        # 板托和撑杆一体打印：粘板的面朝下贴平台，撑杆折叠平放在旁边，横梁躺在套管开口里
+        "tray_strut": trimesh.util.concatenate(build_tray_strut()).apply_transform(
+            flip
+        ),
+        "tray_strut_long": trimesh.util.concatenate(
+            build_tray_strut(STRUT_LONG_LEN)
+        ).apply_transform(flip),
         "knob_yaw": make_yaw_knob(),
         "knob_clamp": make_clamp_knob(),
         "hinge_pin": make_hinge_pin(),
