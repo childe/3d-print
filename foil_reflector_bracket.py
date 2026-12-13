@@ -341,6 +341,13 @@ SEAT_TOP = SEAT_Z0 + SEAT_T
 RACK_FLOOR = SEAT_TOP + 2
 PEG_Z = RACK_FLOOR + PEG_R
 HINGE_Z = PEG_Z + STRUT_DROP
+# 导轨封顶唇：短销在槽道里能抬到刚好越过挡墙（留 0.6），再往上就顶住，拔不出来
+LIP_GAP = 0.6
+LIP_Z0 = PEG_Z + RACK_TOOTH + PEG_R + LIP_GAP  # 封顶唇底面
+LIP_T = 2.5  # 封顶唇厚
+LIP_WALL = 3.0  # 撑起封顶唇的内侧墙厚
+LIP_OVER = 3.2  # 封顶唇从墙面往外悬挑（盖住短销末端 2.6 mm），窄条直接悬挑打印
+PEG_TIP_GAP = 0.6  # 短销末端到内侧墙面
 
 
 def peg_s(tilt_deg):
@@ -384,14 +391,33 @@ def make_key():
     return _box(-KEY / 2, KEY / 2, -KEY / 2, KEY / 2, 0, h)
 
 
+def _rack_ends():
+    """导轨沿 y 的里端和外端"""
+    s = [peg_s(t) for t in TILTS]
+    return s[0] - PEG_R - 4, s[-1] + PEG_R + 5
+
+
+def _channel_lip(sx):
+    """导轨内侧的墙 + 封顶唇：短销只能在槽道里滑，外端开口用来装撑杆"""
+    y0, y_end = _rack_ends()
+    face = RAIL_X - RAIL_W / 2 - 1 - PEG_TIP_GAP  # 墙面（朝外）
+    xa, xb = sorted((sx * (face - LIP_WALL), sx * face))
+    wall = _box(xa, xb, y0, y_end, SEAT_TOP - 0.5, LIP_Z0 + LIP_T)
+    xa, xb = sorted((sx * (face - LIP_WALL), sx * (face + LIP_OVER)))
+    lip = _box(xa, xb, y0, y_end, LIP_Z0, LIP_Z0 + LIP_T)
+    # 里端封死：端墙从导轨顶一直到封顶唇
+    xa, xb = sorted((sx * (face - LIP_WALL), sx * (RAIL_X + RAIL_W / 2)))
+    end = _box(xa, xb, y0, y0 + 2, SEAT_TOP - 0.5, LIP_Z0 + LIP_T)
+    return [wall, lip, end]
+
+
 def _rack_profile():
     """卡座导轨侧面轮廓 (y, z)：每档一个竖直挡墙朝屋里，短销靠墙落在底面"""
     from shapely.geometry import Polygon
 
     s = [peg_s(t) for t in TILTS]
     top = RACK_FLOOR + RACK_TOOTH
-    y0 = s[0] - PEG_R - 4
-    y_end = s[-1] + PEG_R + 5
+    y0, y_end = _rack_ends()
     pts = [(y0, SEAT_TOP - 0.5), (y0, top)]
     for i, si in enumerate(s):
         w = si - PEG_R
@@ -419,6 +445,7 @@ def build_seat():
     """转盘座：底板 + 两片铰链耳板（沿 x 螺纹孔）+ 两条卡座导轨"""
     plate = _box(-SEAT_W / 2, SEAT_W / 2, SEAT_Y0, SEAT_Y1, SEAT_Z0, SEAT_TOP)
     parts = [plate, _rail(-RAIL_X), _rail(RAIL_X)]
+    parts += _channel_lip(-1) + _channel_lip(1)
     for sx in (-1, 1):
         x0, x1 = sx * LUG_X - LUG_T / 2, sx * LUG_X + LUG_T / 2
         parts += [
@@ -449,7 +476,9 @@ TRAY_LEN = 150.0  # 板托沿板方向长度（托住 KT 板内半边，撑杆�
 TRAY_HALF_W = 50.0
 KNUCKLE_X1 = LUG_X - LUG_T / 2 - 0.4  # 关节外端面，与耳板留 0.4
 KNUCKLE_X0 = KNUCKLE_X1 - 9.6
-SADDLE_X0, SADDLE_X1 = 40.0, 50.0  # 撑杆上横梁的鞍座
+SADDLE_X0, SADDLE_X1 = 40.0, 50.0  # 撑杆上横梁的卡扣
+CLIP_WALL = 1.6  # 卡扣唇厚：薄才撑得开
+CLIP_OPEN = 7.4  # 卡扣开口：比横梁 Ø8 窄 0.6，按进去咔一声，往下拉不出来
 BOARD_SIZE = 300.0
 BOARD_THICK = 5.0
 # KT 板内边相对铰链轴往外让：板顶面高出铰链轴 19，抬 40° 时内边才不往窗纱方向移
@@ -470,7 +499,7 @@ def tilt_matrix(tilt_deg):
 
 
 def build_tray():
-    """板托：粘 KT 板的平板 + 两个铰链关节 + 两个朝下开口的撑杆鞍座"""
+    """板托：粘 KT 板的平板 + 两个铰链关节 + 两个包住撑杆上横梁的卡扣"""
     # 平板内边就在 BOARD_SETBACK：KT 板内边对齐平板内边粘，离窗纱的余量靠这个定位
     plate = _box(
         -TRAY_HALF_W,
@@ -490,10 +519,25 @@ def build_tray():
         ]
         xa, xb = sorted((sx * SADDLE_X0, sx * SADDLE_X1))
         parts.append(_box(xa, xb, STRUT_LB - 8, STRUT_LB + 8, 0, KNUCKLE_R + 0.5))
+        # 卡扣唇：在横梁下方再包住一段，只留比横梁窄的开口
+        parts.append(
+            _x_cylinder(STRUT_BAR / 2 + 0.2 + CLIP_WALL, xa, xb, STRUT_LB, 0, 96)
+        )
     tray = trimesh.boolean.union(parts)
     cuts = [_x_cylinder(CLEAR_HOLE_D / 2, -LUG_X, LUG_X, 0, 0, sections=64)]
     cuts.append(
         _x_cylinder(STRUT_BAR / 2 + 0.2, -SADDLE_X1 - 1, SADDLE_X1 + 1, STRUT_LB, 0, 64)
+    )
+    open_r = STRUT_BAR / 2 + 0.2 + CLIP_WALL + 1
+    cuts.append(
+        _box(
+            -SADDLE_X1 - 1,
+            SADDLE_X1 + 1,
+            STRUT_LB - CLIP_OPEN / 2,
+            STRUT_LB + CLIP_OPEN / 2,
+            -open_r,
+            0,
+        )
     )
     for sx in (-1, 1):
         # 耳板圆头（半径 LUG_R）伸进板底高度，板在耳板那段挖圆形缺口
@@ -549,7 +593,7 @@ def strut_tilt(notch, length=STRUT_LEN):
 
 
 def strut_matrix(notch, length=STRUT_LEN):
-    """撑杆局部 → 转盘坐标：短销落在第 notch 档卡座，上横梁挂在板托鞍座"""
+    """撑杆局部 → 转盘坐标：短销落在第 notch 档卡座，上横梁卡在板托卡扣里"""
     top = _strut_top(strut_tilt(notch, length))
     peg = np.array([0, peg_s(notch), PEG_Z])
     d = (top - peg) / length  # 局部 +y 方向

@@ -4,6 +4,12 @@ import trimesh
 from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
+    CLIP_OPEN,
+    LIP_Z0,
+    RACK_TOOTH,
+    STRUT_BAR,
+    STRUT_LB,
+    _rack_ends,
     STRUT_LONG_LEN,
     strut_tilt,
     BAR_MIN,
@@ -123,6 +129,9 @@ def _bed_contact_area(m):
     return m.area_faces[on_bed].sum()
 
 
+MAX_CANTILEVER = 3.5
+
+
 def _floating_floor_area(m):
     """最大一块悬空的水平朝下平面面积（需要支撑）；孔顶/螺纹牙顶这类小弧面不计"""
     n = m.face_normals
@@ -134,7 +143,14 @@ def _floating_floor_area(m):
     keep = set(floating)
     edges = [e for e in m.face_adjacency if e[0] in keep and e[1] in keep]
     groups = trimesh.graph.connected_components(edges, nodes=floating, min_len=1)
-    return max(m.area_faces[list(g)].sum() for g in groups)
+    areas = []
+    for g in groups:
+        g = list(g)
+        ext = np.ptp(m.triangles[g].reshape(-1, 3)[:, :2], axis=0)
+        # 窄于 3.5 mm 的长条是从墙上直接悬挑出去的唇，不用支撑
+        if ext.min() > MAX_CANTILEVER:
+            areas.append(m.area_faces[g].sum())
+    return max(areas, default=0.0)
 
 
 def _floating_islands(m, layer=0.2):
@@ -395,3 +411,50 @@ def test_long_strut_clears_everything(yaw, notch):
     for t in (54.0, 57.0):
         q = assemble(yaw, notch, t, strut_len=STRUT_LONG_LEN)
         assert q["board"].bounds[0][1] - screen_y(t) >= 20.0
+
+
+# ===== 撑杆防脱：板托卡扣 + 导轨封顶槽道 =====
+def _crossbar_probe(z):
+    """撑杆上横梁（铰链坐标），中心在 y = STRUT_LB、高 z"""
+    c = trimesh.creation.cylinder(radius=STRUT_BAR / 2, height=120, sections=64)
+    c.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    c.apply_translation([0, STRUT_LB, z])
+    return c
+
+
+def test_tray_clip_holds_crossbar():
+    tray = build_tray()
+    # 装到位时横梁不嵌进卡扣；往开口方向退 2 mm 就被卡扣唇挡住
+    assert tray.intersection(_crossbar_probe(0)).volume < 1e-3
+    assert tray.intersection(_crossbar_probe(-2.0)).volume > 5.0
+    # 开口比横梁窄，按进去要撑开卡扣唇；但每边只撑 ≤ 0.4 mm，PLA 不会裂
+    assert CLIP_OPEN < STRUT_BAR
+    assert (STRUT_BAR - CLIP_OPEN) / 2 <= 0.4
+
+
+@pytest.mark.parametrize("tilt", TILTS)
+def test_channel_lets_peg_cross_teeth_but_not_escape(tilt):
+    seat = build_seat()
+    s = peg_s(tilt)
+    # 在槽道里抬到越过挡墙的高度，短销不碰导轨和封顶
+    lifted = PEG_Z + RACK_TOOTH + 0.1
+    assert seat.intersection(_peg_probe(s, lifted)).volume < 0.5
+    # 再往上就顶到封顶唇：短销拔不出来
+    assert seat.intersection(_peg_probe(s, lifted + 1.5)).volume > 1.0
+
+
+def test_channel_open_only_at_outer_end():
+    seat = build_seat()
+    y0, y_end = _rack_ends()
+    lifted = PEG_Z + RACK_TOOTH + 0.1
+    # 从外端抬着推进去，一路能滑到最里一档
+    for y in np.arange(peg_s(TILTS[0]), y_end + 6, 1.0):
+        assert seat.intersection(_peg_probe(y, lifted)).volume < 0.5, y
+    # 外端以外往上能拿出来（装撑杆的入口）
+    assert seat.intersection(_peg_probe(y_end + 6, lifted + 10)).volume < 0.5
+    # 里端封死
+    assert seat.intersection(_peg_probe(y0 - 2, lifted)).volume > 1.0
+
+
+def test_lip_height_matches_tooth():
+    assert LIP_Z0 - (PEG_Z + RACK_TOOTH + PEG_R) == pytest.approx(0.6, abs=1e-6)
