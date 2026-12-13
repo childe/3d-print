@@ -33,6 +33,7 @@ from foil_reflector_bracket import (
     build_tray,
     make_hinge_pin,
     strut_matrix,
+    _peg_local,
     tilt_matrix,
     PEG_R,
     PEG_Z,
@@ -252,7 +253,7 @@ def test_rack_seats_hold_peg(tilt):
 def test_strut_length_matches_rack(tilt):
     m = strut_matrix(tilt)
     top = m @ [0, 0, 0, 1]
-    bot = m @ [0, -STRUT_LEN, 0, 1]
+    bot = m @ [*_peg_local(), 1]
     assert np.linalg.norm(top[:3] - bot[:3]) == pytest.approx(STRUT_LEN, abs=1e-6)
     assert bot[1] == pytest.approx(peg_s(tilt), abs=1e-6)
     assert bot[2] == pytest.approx(PEG_Z, abs=1e-6)
@@ -268,6 +269,17 @@ def test_tray_strut_seat_hinge_no_clash(tilt):
     assert tray.intersection(seat).volume < 1e-3
     assert strut.intersection(seat).volume < 0.5
     assert strut.intersection(tray).volume < 0.5
+
+
+@pytest.mark.parametrize("name", ["tray_strut", "tray_strut_long"])
+def test_strut_pegs_touch_bed(name):
+    # 短销是横着的圆柱，从腿往里伸出 9 mm 多：底面不贴平台就是悬臂（切片软件报"浮空悬臂"）
+    m = print_parts()[name]
+    end = m.bounds[1][1] - 2 * PEG_R  # 撑杆下端那几毫米
+    for x in (RAIL_X - 3, RAIL_X, RAIL_X + 3, -RAIL_X):
+        s = m.section(plane_origin=[x, 0, 0], plane_normal=[1, 0, 0])
+        v = s.vertices[s.vertices[:, 1] > end]
+        assert len(v) and v[:, 2].min() < 0.05, x
 
 
 def test_tray_strut_pin_printable():

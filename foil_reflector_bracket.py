@@ -564,17 +564,24 @@ def board_mesh():
     )
 
 
+def _peg_local(length=STRUT_LEN):
+    """短销中心（撑杆局部坐标）：偏向 +z 一侧，与横梁中心相距 length"""
+    off = STRUT_BAR / 2 - PEG_R
+    return np.array([0.0, -np.sqrt(length**2 - off**2), off])
+
+
 def build_strut(length=STRUT_LEN):
-    """撑杆（局部坐标）：上横梁沿 x 过原点，两腿沿 -y，下端短销中心在 y = -length"""
+    """撑杆（局部坐标）：上横梁沿 x 过原点，两腿沿 -y，下端短销中心见 _peg_local"""
     r = STRUT_BAR / 2
     x_out = STRUT_LEG_X + r
     parts = [_x_cylinder(r, -x_out, x_out, 0, 0)]
     for sx in (-1, 1):
         xa, xb = sorted((sx * (STRUT_LEG_X - r), sx * x_out))
         parts.append(_box(xa, xb, -length, 0, -r, r))
-        # 短销：从腿往里伸过导轨
+        # 短销：从腿往里伸过导轨；底面和腿齐平，一体打印时贴平台，不是悬臂
         xa, xb = sorted((sx * (RAIL_X - RAIL_W / 2 - 1), sx * x_out))
-        parts.append(_x_cylinder(PEG_R, xa, xb, -length, 0))
+        _, py, pz = _peg_local(length)
+        parts.append(_x_cylinder(PEG_R, xa, xb, py, pz))
     return trimesh.boolean.union(parts)
 
 
@@ -600,8 +607,10 @@ def strut_matrix(notch, length=STRUT_LEN):
     """撑杆局部 → 转盘坐标：短销落在第 notch 档卡座，上横梁卡在板托卡扣里"""
     top = _strut_top(strut_tilt(notch, length))
     peg = np.array([0, peg_s(notch), PEG_Z])
-    d = (top - peg) / length  # 局部 +y 方向
-    m = trimesh.transformations.rotation_matrix(np.arctan2(d[2], d[1]), [1, 0, 0])
+    d = top - peg  # 短销 → 横梁；局部坐标里这个方向是 -_peg_local
+    p = -_peg_local(length)
+    ang = np.arctan2(d[2], d[1]) - np.arctan2(p[2], p[1])
+    m = trimesh.transformations.rotation_matrix(ang, [1, 0, 0])
     m[:3, 3] = top
     return m
 
