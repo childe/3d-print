@@ -345,9 +345,16 @@ HINGE_Z = PEG_Z + STRUT_DROP
 LIP_GAP = 0.6
 LIP_Z0 = PEG_Z + RACK_TOOTH + PEG_R + LIP_GAP  # 封顶唇底面
 LIP_T = 2.5  # 封顶唇厚
-LIP_WALL = 3.0  # 撑起封顶唇的内侧墙厚
-LIP_OVER = 3.2  # 封顶唇从墙面往外悬挑（盖住短销末端 2.6 mm），窄条直接悬挑打印
+LIP_WALL_IN = (
+    LUG_X + LUG_T / 2 - 0.5
+)  # 内侧墙里面 |x|：并进铰链耳板，不留打印会糊住的细缝
+PEG_IN = 7.0  # 短销伸过导轨内侧面的长度：腿往外掰开 9 mm 才会从封顶唇下面出来
+PEG_TIP_X = RAIL_X - RAIL_W / 2 - PEG_IN  # 短销末端 |x|
 PEG_TIP_GAP = 0.6  # 短销末端到内侧墙面
+LIP_FLAT = 3.2  # 封顶唇底面先平着从墙面悬挑这么长（窄条直接悬挑打印）
+LIP_REACH_X = (
+    RAIL_X - RAIL_W / 2 + 2.0
+)  # 封顶唇外缘 |x|：平段之后 45° 斜着伸到这里，不用支撑
 
 
 def peg_s(tilt_deg):
@@ -396,17 +403,36 @@ def _rack_ends():
 
 
 def _channel_lip(sx):
-    """导轨内侧的墙 + 封顶唇：短销只能在槽道里滑，外端开口用来装撑杆"""
+    """导轨内侧的墙 + 封顶唇：短销只能在槽道里滑，外端开口用来装撑杆。
+
+    封顶唇截面 (x, z)：底面先平着悬挑 LIP_FLAT，再 45° 往外往上伸到 LIP_REACH_X，
+    这样盖住短销的长度够长，又不用支撑。
+    """
+    from shapely.geometry import Polygon
+
     y0, y_end = _rack_ends()
-    face = RAIL_X - RAIL_W / 2 - 1 - PEG_TIP_GAP  # 墙面（朝外）
-    xa, xb = sorted((sx * (face - LIP_WALL), sx * face))
-    wall = _box(xa, xb, y0, y_end, SEAT_TOP - 0.5, LIP_Z0 + LIP_T)
-    xa, xb = sorted((sx * (face - LIP_WALL), sx * (face + LIP_OVER)))
-    lip = _box(xa, xb, y0, y_end, LIP_Z0, LIP_Z0 + LIP_T)
+    face = PEG_TIP_X - PEG_TIP_GAP  # 墙面（朝外）
+    rise = LIP_REACH_X - face - LIP_FLAT
+    top = LIP_Z0 + rise + LIP_T
+    pts = [
+        (LIP_WALL_IN, SEAT_TOP - 0.5),
+        (face, SEAT_TOP - 0.5),
+        (face, LIP_Z0),
+        (face + LIP_FLAT, LIP_Z0),
+        (LIP_REACH_X, LIP_Z0 + rise),
+        (LIP_REACH_X, top),
+        (LIP_WALL_IN, top),
+    ]
+    prof = Polygon([(sx * x, z) for x, z in pts])
+    body = trimesh.creation.extrude_polygon(prof, y_end - y0)
+    # 轮廓 (x, z) 沿 y 拉伸：局部 (u, v, w) → (u, -w, v)
+    body.apply_transform(
+        np.array([[1, 0, 0, 0], [0, 0, -1, y_end], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
     # 里端封死：端墙从导轨顶一直到封顶唇
-    xa, xb = sorted((sx * (face - LIP_WALL), sx * (RAIL_X + RAIL_W / 2)))
+    xa, xb = sorted((sx * LIP_WALL_IN, sx * (RAIL_X + RAIL_W / 2)))
     end = _box(xa, xb, y0, y0 + 2, SEAT_TOP - 0.5, LIP_Z0 + LIP_T)
-    return [wall, lip, end]
+    return [body, end]
 
 
 def _rack_profile():
@@ -476,6 +502,7 @@ KNUCKLE_X1 = LUG_X - LUG_T / 2 - 0.4  # 关节外端面，与耳板留 0.4
 KNUCKLE_X0 = KNUCKLE_X1 - 9.6
 TUBE_GAP = 0.4  # 横梁与套管的径向间隙：一体打印后能转
 TUBE_WALL = 2.5  # 套管壁厚
+TUBE_END_GAP = 0.5  # 套管端面到撑杆腿内侧
 CLIP_OPEN = 7.4  # 套管开口：比横梁 Ø8 窄，粘 KT 板之前横梁也掉不出来
 BOARD_SIZE = 300.0
 BOARD_THICK = 5.0
@@ -517,12 +544,15 @@ def build_tray():
             # 关节连到板；垫块顶到板面高度，板面朝下打印时关节整段落在平台上
             _box(xa, xb, -KNUCKLE_R, BOARD_SETBACK + 1, 0, KNUCKLE_R + TRAY_T),
         ]
-    # 横梁套管：沿整个板宽，包住横梁；开口朝粘 KT 板的那面，粘上 KT 板后横梁出不来
+    # 横梁套管：一直伸到撑杆两条腿内侧，包住横梁；开口朝粘 KT 板的那面，粘上 KT 板后横梁出不来
     tube_r = STRUT_BAR / 2 + TUBE_GAP + TUBE_WALL
+    tube_x = (
+        STRUT_LEG_X - STRUT_BAR / 2 - TUBE_END_GAP
+    )  # 两端顶到撑杆腿内侧，横梁不能沿套管窜
     parts.append(
         _box(
-            -TRAY_HALF_W,
-            TRAY_HALF_W,
+            -tube_x,
+            tube_x,
             STRUT_LB - tube_r,
             STRUT_LB + tube_r,
             STRUT_Z - tube_r,
@@ -579,7 +609,7 @@ def build_strut(length=STRUT_LEN):
         xa, xb = sorted((sx * (STRUT_LEG_X - r), sx * x_out))
         parts.append(_box(xa, xb, -length, 0, -r, r))
         # 短销：从腿往里伸过导轨；底面和腿齐平，一体打印时贴平台，不是悬臂
-        xa, xb = sorted((sx * (RAIL_X - RAIL_W / 2 - 1), sx * x_out))
+        xa, xb = sorted((sx * PEG_TIP_X, sx * x_out))
         _, py, pz = _peg_local(length)
         parts.append(_x_cylinder(PEG_R, xa, xb, py, pz))
     return trimesh.boolean.union(parts)

@@ -11,6 +11,11 @@ from foil_reflector_bracket import (
     RACK_TOOTH,
     STRUT_BAR,
     STRUT_LB,
+    PEG_TIP_X,
+    PEG_TIP_GAP,
+    LUG_X,
+    LUG_T,
+    STRUT_LEG_X,
     _rack_ends,
     STRUT_LONG_LEN,
     strut_tilt,
@@ -203,13 +208,14 @@ def test_clamp_fits_and_reaches(t):
     assert inner_face - hook.bounds[0][1] <= 18.0  # 挂钩凸出 ≤ 18
 
 
-def _peg_probe(y, z):
-    """两根只跨过导轨的 Ø8 短销（转盘坐标），与撑杆真实短销同长"""
+def _peg_probe(y, z, dx=0.0):
+    """两根短销（转盘坐标），与撑杆真实短销同长；dx：两条腿各往外掰开多少"""
     pegs = []
     for sx in (-1, 1):
-        c = trimesh.creation.cylinder(radius=PEG_R, height=RAIL_W + 2, sections=64)
+        x0, x1 = PEG_TIP_X + dx, RAIL_X + RAIL_W / 2 + 0.5 + dx  # 末端 → 腿内侧
+        c = trimesh.creation.cylinder(radius=PEG_R, height=x1 - x0, sections=64)
         c.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
-        c.apply_translation([sx * RAIL_X, y, z])
+        c.apply_translation([sx * (x0 + x1) / 2, y, z])
         pegs.append(c)
     return trimesh.util.concatenate(pegs)
 
@@ -468,6 +474,45 @@ def test_channel_open_only_at_outer_end():
     assert seat.intersection(_peg_probe(y_end + 6, lifted + 10)).volume < 0.5
     # 里端封死
     assert seat.intersection(_peg_probe(y0 - 2, lifted)).volume > 1.0
+
+
+@pytest.mark.parametrize("tilt", TILTS)
+@pytest.mark.parametrize("splay", [0.0, 3.0, 6.0])
+def test_peg_stays_under_lip_when_legs_splay(tilt, splay):
+    # 腿往外掰开 splay 后，短销仍在封顶唇下面：抬到越过挡墙再高 1.5 mm 就顶住
+    # （封顶唇外段是 45° 斜面，掰得越开能多抬一点，但要掰开 9 mm 以上才出得来）
+    seat = build_seat()
+    lifted = PEG_Z + RACK_TOOTH + 0.1
+    probe = _peg_probe(peg_s(tilt), lifted + 1.5 + splay, dx=splay)
+    assert seat.intersection(probe).volume > 1.0
+
+
+def test_peg_reaches_well_past_rail():
+    # 短销伸过导轨内侧面 ≥ 6 mm（原来只有 1 mm，被唇盖住 2.6 mm，一掰就出来）
+    assert (RAIL_X - RAIL_W / 2) - PEG_TIP_X >= 6.0
+    s = build_strut().section(plane_origin=_peg_local(), plane_normal=[0, 1, 0])
+    xs = s.vertices[:, 0]
+    assert xs[xs > 0].min() == pytest.approx(PEG_TIP_X, abs=0.05)
+
+
+def test_channel_wall_merges_into_lug():
+    # 内侧墙和铰链耳板之间不留窄缝（< 1 mm 的缝打印会糊住、藏丝）
+    seat = build_seat()
+    y0, y_end = _rack_ends()
+    for x in np.arange(LUG_X + LUG_T / 2 - 0.3, PEG_TIP_X - PEG_TIP_GAP - 0.2, 0.25):
+        s = seat.section(plane_origin=[x, 0, 0], plane_normal=[1, 0, 0])
+        v = s.vertices[(s.vertices[:, 1] > y0 + 3) & (s.vertices[:, 1] < y_end - 3)]
+        assert v[:, 2].max() > LIP_Z0, x
+
+
+def test_crossbar_cannot_slide_in_tube():
+    # 套管两端顶到撑杆两条腿内侧，横梁沿套管最多窜 0.5 mm
+    tray = build_tray()
+    s = tray.section(plane_origin=[0, STRUT_LB, 0], plane_normal=[0, 1, 0])
+    leg_in = STRUT_LEG_X - STRUT_BAR / 2
+    assert leg_in - s.bounds[1][0] <= 0.5 + 1e-6
+    assert leg_in + s.bounds[0][0] <= 0.5 + 1e-6
+    assert s.bounds[1][0] < leg_in
 
 
 def test_lip_height_matches_tooth():
