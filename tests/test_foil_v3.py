@@ -646,6 +646,9 @@ def test_small_parts_printable():
 
 # ===================== Task 5：板托撑杆一体件 =====================
 
+from shapely import affinity  # noqa: E402
+from shapely.geometry import Point  # noqa: E402
+
 from foil_reflector_bracket import (  # noqa: E402
     BOARD_SIZE,
     BOARD_THICK,
@@ -657,9 +660,9 @@ from foil_reflector_bracket import (  # noqa: E402
 from foil_reflector_bracket_v3 import (  # noqa: E402
     BOARD_SETBACK,
     CROSSBAR_R,
-    PIN_BARB_H,
-    PIN_GROOVE_R,
     PIN_SLOT_W,
+    PIN_SQUEEZE,
+    pivot_pin_barb_z,
     PIVOT_HOLE_R,
     STRUT_LB,
     STRUT_LEN,
@@ -735,18 +738,28 @@ def test_pivot_pins_snap_locked(tilt):
         sx = np.sign(p.centroid[0])
         out = p.copy().apply_translation([sx * 1.0, 0, 0])
         assert clash_volume(out, nut) > 0.05
-    # 反证：没有卡槽的话，倒刺装好时就和盲孔干涉（卡槽真的在倒刺的位置）
-    assert PIN_GROOVE_R > PIVOT_HOLE_R
+    # 反证：滑块不挖卡槽时，装好的短销倒刺就和盲孔干涉（卡槽真的在倒刺的位置）
+    plain = build_nut_slider(groove=False).apply_translation([0, nut_y(tilt), PIVOT_Z])
+    for p in place_pivot_pins(tilt).split(only_watertight=False):
+        assert clash_volume(p, plain) > 0.05
 
 
-def test_pivot_pin_split_tip_can_flex():
-    """杆端劈槽够倒刺两瓣往里弹过孔：弹 PIN_BARB_H − 孔间隙，每瓣弹不到槽宽一半"""
-    squeeze = PIN_BARB_H - (PIVOT_HOLE_R - PIVOT_PIN_R)
-    assert 0 < squeeze < PIN_SLOT_W / 2
+def test_pivot_pin_barb_passes_hole():
+    """倒刺顶处截面：两瓣各沿局部 y 往里弹 PIN_SQUEEZE 后，整个截面在 PIVOT_HOLE_R 圆内
+    （叉板孔和滑块盲孔都是这个半径）；劈槽留得下这个弹量"""
+    assert PIN_SQUEEZE < PIN_SLOT_W / 2
     pin = make_pivot_pin()
-    tip_z = pin.bounds[1][2]
-    sec = pin.section(plane_origin=[0, 0, tip_z - 1.0], plane_normal=[0, 0, 1])
-    assert len(sec.to_2D(to_2D=np.eye(4))[0].polygons_full) == 2  # 两瓣
+    _, z0, z1, _ = pivot_pin_barb_z()
+    sec = pin.section(plane_origin=[0, 0, (z0 + z1) / 2], plane_normal=[0, 0, 1])
+    polys = list(sec.to_2D(to_2D=np.eye(4))[0].polygons_full)
+    assert len(polys) == 2  # 两瓣
+    hole = Point(0, 0).buffer(PIVOT_HOLE_R, quad_segs=512)
+    for poly in polys:
+        r_max = np.linalg.norm(np.asarray(poly.exterior.coords), axis=1).max()
+        assert r_max > PIVOT_HOLE_R + 0.1  # 不弹时倒刺比孔大（真有倒刺）
+        dy = -np.sign(poly.centroid.y) * PIN_SQUEEZE
+        moved = affinity.translate(poly, 0, dy)
+        assert moved.difference(hole).area < 0.01
 
 
 def test_tray_strut_fits_bed_and_turns(tray_strut):
