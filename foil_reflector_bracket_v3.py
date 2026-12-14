@@ -1101,6 +1101,11 @@ SLIDER_HOLE_R = SCREW_D / 2 + 0.6  # 挡板上给丝杆的过孔
 NUT_HALF_POCKET = NUT_W / 2 + NUT_POCKET_CLEAR  # 9.15
 SLIDER_HALF_W = NUT_HALF_POCKET + SLIDER_SIDE  # 14.65
 PIN_HOLE_SKIN = 0.8  # 盲孔底到方槽内壁：方槽壁不开洞，螺母定位不受影响
+# 短销卡扣（Task 5）：短销杆端劈成两瓣，端部一圈倒刺；盲孔靠孔底一段挖成大一圈的卡槽。
+# 短销推到底时倒刺弹进卡槽，往外拔就被卡槽外壁挡住（正向锁，不靠摩擦）。
+# |x| 都是到滑块中面的距离（转盘坐标）
+PIN_GROOVE_R = PIVOT_HOLE_R + 0.5  # 4.7：卡槽半径（泪滴尖顶朝上）
+PIN_GROOVE_X = (10.3, 12.2)  # 卡槽沿 |x| 的范围：孔底在 9.95
 SLIDER_Y0 = NUT_OFFSET - NUT_L / 2 - NUT_POCKET_CLEAR - SLIDER_END  # −14.15
 SLIDER_Y1 = NUT_OFFSET + NUT_L / 2 + NUT_POCKET_CLEAR + SLIDER_END  # 8.15
 # 撑杆叉板可以占的空间（转盘坐标，绕销轴）：|x| ∈ [PIVOT_CHEEK_X_IN, PIVOT_CHEEK_X_OUT]，
@@ -1363,9 +1368,15 @@ def build_nut_slider():
     pin_sec = orient(
         affinity.rotate(_teardrop(0, zs, PIVOT_HOLE_R), 90, origin=(0, zs)), 1.0
     )
+    groove_sec = orient(
+        affinity.rotate(_teardrop(0, zs, PIN_GROOVE_R), 90, origin=(0, zs)), 1.0
+    )
+    g0, g1 = PIN_GROOVE_X
     pins = [
         _prism_x(pin_sec, wi + PIN_HOLE_SKIN, w + 1),
         _prism_x(pin_sec, -w - 1, -wi - PIN_HOLE_SKIN),
+        _prism_x(groove_sec, g0, g1),
+        _prism_x(groove_sec, -g1, -g0),
     ]
     c = SLIDER_CHAMFER
     chamfer = _prism_x(
@@ -1636,8 +1647,9 @@ def build_seat():
 #
 # 下端装配（控制方裁定 14 的叉板 + 两根短销做法）：两片叉板夹在滑块两侧外面，
 # 两根 Ø 2·PIVOT_PIN_R 独立短销从外面穿过叉板孔，插进滑块侧板的盲孔。
-# 短销在叉板孔里靠三条压溃筋紧配合（按进去以后和叉板一起转），在滑块盲孔里有 0.2 间隙，
-# 撑杆绕它转。两条腿下端用一根横撑连死，叉板不能张开，短销也就退不出盲孔。
+# 叉板孔和滑块盲孔都是 0.2 间隙，撑杆绕短销转。短销杆端劈成两瓣、带一圈倒刺：
+# 推到底时倒刺弹进盲孔里的卡槽（PIN_GROOVE_X），往外拔被卡槽外壁挡住，是正向轴向锁。
+# 两条腿下端用一根横撑连死，叉板不能张开。
 # 叉板往上抬被短销挡住，左右窜 0.5 就碰滑块侧面。
 #
 # 风载（板中心 10 N × 2 = 20 N，见上面的估算）：撑杆轴向力约 75 N，两条腿 6 × 8 截面，
@@ -1672,10 +1684,14 @@ BRIDGE_T = 5.0  # 横撑厚（贴平台那侧）
 PIVOT_PIN_HEAD_R = 6.5
 PIVOT_PIN_HEAD_H = 3.0
 PIVOT_PIN_TIP_X = NUT_HALF_POCKET + PIN_HOLE_SKIN + 0.2  # 10.15
-# 叉板孔：孔径比短销大 0.1，三条压溃筋伸进短销 0.15（打出来是紧配合）
-CHEEK_HOLE_R = PIVOT_PIN_R + 0.1
-RIB_IN = 0.15
-RIB_HALF_W = 0.6
+CHEEK_HOLE_R = PIVOT_HOLE_R  # 叉板孔：和滑块盲孔一样 0.2 间隙
+# 短销卡扣：倒刺高出杆 0.5（比孔大 0.3，两瓣各往里弹 0.3 过孔），
+# 劈槽宽 1.6、长 10：每瓣厚 3.2，弹 0.3 时根部应变约 1.4%（PETG 可反复弹）。
+# 倒刺朝外那面（锁止面）和轴线成 60°：拔出方向是硬台阶，打印时只是 0.5 宽、30° 的一圈小悬垂
+PIN_BARB_H = 0.5
+PIN_BARB_CREST = 0.4
+PIN_SLOT_W = 1.6
+PIN_SLOT_L = 10.0
 
 
 def tilt_matrix(tilt_deg):
@@ -1755,20 +1771,8 @@ def build_tray():
 
 
 def _cheek_hole():
-    """叉板孔截面 (y, z)（折叠状态）：泪滴孔减去三条三角形压溃筋（在 ±y 和 +z 三个方向）"""
-    cy, cz = PIVOT_FOLD_Y, PIVOT_FOLD_Z
-    hole = _teardrop_yz_down(cy, cz, CHEEK_HOLE_R)
-    ribs = []
-    for a in (0.0, 90.0, 180.0):
-        rib = Polygon(
-            [
-                (PIVOT_PIN_R - RIB_IN, 0),
-                (CHEEK_HOLE_R + 0.3, -RIB_HALF_W),
-                (CHEEK_HOLE_R + 0.3, RIB_HALF_W),
-            ]
-        )
-        ribs.append(affinity.translate(affinity.rotate(rib, a, origin=(0, 0)), cy, cz))
-    return orient(hole.difference(unary_union(ribs)), 1.0)
+    """叉板孔截面 (y, z)（折叠状态）：泪滴孔，尖顶朝打印时的上方"""
+    return _teardrop_yz_down(PIVOT_FOLD_Y, PIVOT_FOLD_Z, CHEEK_HOLE_R)
 
 
 def build_strut():
@@ -1869,24 +1873,40 @@ def board_mesh():
 
 
 def make_pivot_pin():
-    """撑杆下端短销：头（z ∈ [0, PIVOT_PIN_HEAD_H]）+ Ø 2·PIVOT_PIN_R 杆，杆端倒角 0.5。
-    头贴平台竖着打印"""
-    shank_len = STRUT_X_OUT - PIVOT_PIN_TIP_X
+    """撑杆下端短销：头（z ∈ [0, PIVOT_PIN_HEAD_H]）+ Ø 2·PIVOT_PIN_R 杆。
+    杆端劈成两瓣，端部一圈倒刺（导入斜面 45°，锁止面和轴线成 60°），杆端倒角 0.5。
+    头贴平台竖着打印。z 和装好后的 |x| 对应：|x| = STRUT_X_OUT + PIVOT_PIN_HEAD_H − z"""
     h = PIVOT_PIN_HEAD_H
+    tip = h + STRUT_X_OUT - PIVOT_PIN_TIP_X  # 14
+    x2z = lambda ax: h + STRUT_X_OUT - ax  # noqa: E731
+    r, rb = PIVOT_PIN_R, PIVOT_PIN_R + PIN_BARB_H
+    z_lock = x2z(PIN_GROOVE_X[1] - 0.3)  # 锁止面根部：离卡槽外壁 0.3（装好后不碰）
+    z_crest0 = z_lock + PIN_BARB_H / np.tan(np.radians(60))
+    z_crest1 = z_crest0 + PIN_BARB_CREST
+    z_lead = z_crest1 + PIN_BARB_H  # 45° 导入斜面
+    assert z_lead < tip - 0.5 and x2z(PIN_GROOVE_X[0]) > z_lead
     head = trimesh.creation.cylinder(
         radius=PIVOT_PIN_HEAD_R, segment=[[0, 0, 0], [0, 0, h]], sections=96
     )
     prof = Polygon(
         [
             (0, h - 0.5),
-            (PIVOT_PIN_R, h - 0.5),
-            (PIVOT_PIN_R, h + shank_len - 0.5),
-            (PIVOT_PIN_R - 0.5, h + shank_len),
-            (0, h + shank_len),
+            (r, h - 0.5),
+            (r, z_lock),
+            (rb, z_crest0),
+            (rb, z_crest1),
+            (r, z_lead),
+            (r, tip - 0.5),
+            (r - 0.5, tip),
+            (0, tip),
         ]
     )
     shank = _revolve_rz(prof, 0, 360, segments=96)
-    return trimesh.boolean.union([head, shank], engine="manifold")
+    pin = trimesh.boolean.union([head, shank], engine="manifold")
+    slot = _box(
+        -rb - 1, rb + 1, -PIN_SLOT_W / 2, PIN_SLOT_W / 2, tip - PIN_SLOT_L, tip + 1
+    )
+    return trimesh.boolean.difference([pin, slot], engine="manifold")
 
 
 def place_pivot_pins(tilt_deg=0.0):

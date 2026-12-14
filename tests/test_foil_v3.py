@@ -657,6 +657,10 @@ from foil_reflector_bracket import (  # noqa: E402
 from foil_reflector_bracket_v3 import (  # noqa: E402
     BOARD_SETBACK,
     CROSSBAR_R,
+    PIN_BARB_H,
+    PIN_GROOVE_R,
+    PIN_SLOT_W,
+    PIVOT_HOLE_R,
     STRUT_LB,
     STRUT_LEN,
     STRUT_TOP_Z,
@@ -721,10 +725,28 @@ def test_strut_fork_captive():
     assert clash_volume(up, place_pivot_pins(20)) > 0.1
 
 
-def test_pivot_pins_press_fit_in_cheeks():
-    """短销和叉板孔只靠三条压溃筋过盈（紧配合），不是整圈干涉"""
-    v = clash_volume(place_strut(20), place_pivot_pins(20))
-    assert 0.5 < v < 10.0
+@pytest.mark.parametrize("tilt", [0, 40])
+def test_pivot_pins_snap_locked(tilt):
+    """短销倒刺弹进滑块盲孔里的卡槽：装好不碰滑块和叉板；往外拔 1 mm 就被卡槽外壁挡住"""
+    nut, strut = place_nut(tilt), place_strut(tilt)
+    for p in place_pivot_pins(tilt).split(only_watertight=False):
+        assert clash_volume(p, nut) < 1e-3
+        assert clash_volume(p, strut) < 1e-3
+        sx = np.sign(p.centroid[0])
+        out = p.copy().apply_translation([sx * 1.0, 0, 0])
+        assert clash_volume(out, nut) > 0.05
+    # 反证：没有卡槽的话，倒刺装好时就和盲孔干涉（卡槽真的在倒刺的位置）
+    assert PIN_GROOVE_R > PIVOT_HOLE_R
+
+
+def test_pivot_pin_split_tip_can_flex():
+    """杆端劈槽够倒刺两瓣往里弹过孔：弹 PIN_BARB_H − 孔间隙，每瓣弹不到槽宽一半"""
+    squeeze = PIN_BARB_H - (PIVOT_HOLE_R - PIVOT_PIN_R)
+    assert 0 < squeeze < PIN_SLOT_W / 2
+    pin = make_pivot_pin()
+    tip_z = pin.bounds[1][2]
+    sec = pin.section(plane_origin=[0, 0, tip_z - 1.0], plane_normal=[0, 0, 1])
+    assert len(sec.to_2D(to_2D=np.eye(4))[0].polygons_full) == 2  # 两瓣
 
 
 def test_tray_strut_fits_bed_and_turns(tray_strut):
