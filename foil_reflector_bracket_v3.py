@@ -19,7 +19,29 @@ from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from foil_reflector_bracket import YAW_AXIS_Y
+from foil_reflector_bracket import (
+    BAR_THICKNESS,
+    CLAMP_CUTTER_Y0,
+    CLAMP_HEAD_H,
+    CLAMP_PROTRUSION,
+    CLAMP_Z,
+    HOOK_WIDTH,
+    INNER_LEG,
+    INNER_LEG_Y,
+    LEG_DEPTH,
+    OUTER_LEG,
+    SHELF_BOT,
+    SHELF_TOP,
+    THREAD_PITCH,
+    YAW_AXIS_Y,
+    _box,
+    _to_bed,
+    _yaw_matrix,
+    _Z_TO_Y,
+    make_clamp_knob,
+    make_thread_hole_cutter,
+    make_thread_rod,
+)
 
 # ---- 运动范围 ----
 YAW_MAX = 50  # 左右 ±50°
@@ -333,21 +355,23 @@ def _manifold_to_trimesh(m):
     )
 
 
-def make_worm_wheel():
+def make_worm_wheel(face=WHEEL_FACE):
     """60 齿蜗轮齿圈：转盘坐标，轴为 z，齿宽中面在 z = 0。
 
     中面截面由齿条展成；沿 z 拉伸时扭转（斜齿），配合蜗杆螺旋角。
     蜗轮平放打印，齿都在 xy 平面内，没有悬空。
+    face：齿宽，只在检查“转盘边转边落到装好的蜗杆上”时加长（扭转率不变）。
     """
-    twist = _wheel_twist_deg()
+    twist = _wheel_twist_deg() * face / WHEEL_FACE
     # 蜗杆右旋、轴沿 +y 在蜗轮 +x 一侧：齿面越往 +z 越往 +θ 走（右旋蜗轮）。
     # 截面先倒转半个扭转角，让 z = 0 中面正好是展成的截面
     sec = affinity.rotate(_wheel_section(), -twist / 2, origin=(0, 0))
     contours = [np.asarray(sec.exterior.coords)[:-1]]
     contours += [np.asarray(r.coords)[:-1] for r in sec.interiors]
     cs = manifold3d.CrossSection(contours)
-    m = manifold3d.Manifold.extrude(cs, WHEEL_FACE, n_divisions=8, twist_degrees=twist)
-    m = m.translate((0, 0, -WHEEL_FACE / 2))
+    n_div = max(8, int(np.ceil(face)))
+    m = manifold3d.Manifold.extrude(cs, face, n_divisions=n_div, twist_degrees=twist)
+    m = m.translate((0, 0, -face / 2))
     return _manifold_to_trimesh(m)
 
 
@@ -426,3 +450,477 @@ def _worm_for_test():
     if "worm" not in _WORM_CACHE:
         _WORM_CACHE["worm"] = make_worm(with_wheel=False)
     return _WORM_CACHE["worm"]
+
+
+# ===================== 新挂钩、转盘（Task 3）=====================
+# 叠高（装配坐标，z 向上）：托架顶面 SHELF_TOP = 12 → 转盘底面高 DISC_GAP → 蜗轮齿圈
+# （齿宽 8，在转盘最下面）→ 齿圈之上是 r = DISC_PLATE_R 的顶板，顶面 DISC_TOP。
+# 蜗杆轴高 WORM_Z 就是蜗轮齿宽中面的高度。
+DISC_GAP = 0.3  # 转盘底面离托架顶面
+DISC_BOT = SHELF_TOP + DISC_GAP  # 12.3
+WORM_Z = DISC_BOT + WHEEL_FACE / 2  # 16.3
+DISC_PLATE_R = 40.0  # 齿圈之上的顶板半径：离蜗杆齿顶（x = 43.9）留 3.9
+DISC_PLATE_T = 5.0
+DISC_TOP = WORM_Z + WHEEL_FACE / 2 + DISC_PLATE_T  # 25.3
+
+# ---- 左右限位：挂钩托架顶面上一个凸块，转盘底面一条弧形槽，槽两端就是 ±50° 的挡块 ----
+YAW_STOP_DEG = 50
+STOP_R = 26.5  # 凸块顶面中线半径，在转盘坐标 180° 方向（−x 一侧，远离蜗杆）
+STOP_TOP_W = 2.5  # 凸块顶面径向宽；两侧 45° 斜面往下放宽（侧放打印不悬空）
+STOP_H = 4.5  # 凸块高出托架顶面
+STOP_HALF_DEG = 6.5  # 凸块角宽的一半：两个侧面是径向平面，碰槽端面
+STOP_CLEAR = 0.4  # 槽与凸块的径向间隙
+
+# ---- 台阶螺丝：从托架下面往上穿过托架，拧进转盘中心的 M12 内螺纹，随转盘转 ----
+BOLT_SHOULDER_D = 16.0  # 光杆段，就是转盘的转轴
+BOLT_HOLE_D = 16.4  # 托架上的通孔，径向间隙 0.2
+HEAD_GAP = 0.3  # 螺丝头离托架底面
+BOLT_HEAD_D = 28.0
+BOLT_HEAD_H = 6.0
+BOLT_SHOULDER_LEN = DISC_BOT - (SHELF_BOT - HEAD_GAP)  # 18.6：台阶顶住转盘底面
+BOLT_THREAD_LEN = DISC_TOP - 0.5 - (DISC_BOT - 1)  # 螺纹段，尖端低于转盘顶面 0.5
+BOLT_Z0 = SHELF_BOT - HEAD_GAP - BOLT_HEAD_H  # 螺丝头底面高度
+
+# ---- 弹性垫圈：托架顶面 3 片悬臂，片尖的凸点顶住转盘底面 ----
+# 转盘被垫圈往上推，直到螺丝头贴住托架底面（上移 HEAD_GAP）；这时凸点仍压进 WASHER_PRELOAD。
+# 所以模型里（转盘在名义高度）凸点比转盘底面高 HEAD_GAP + WASHER_PRELOAD = 0.7。
+WASHER_PRELOAD = 0.4
+WASHER_PAD_TOP = DISC_BOT + HEAD_GAP + WASHER_PRELOAD  # 13.0
+WASHER_R = 17.0  # 凸点中心半径（在弧形槽内侧）
+WASHER_ANGLES = (0.0, 120.0, 240.0)
+WASHER_ARM_L = 13.0  # 悬臂长（根部到凸点中心）
+WASHER_ARM_W = 4.0
+WASHER_ARM_T = 1.6  # 悬臂厚，下面留 1.2 的变形空间
+WASHER_POCKET_DEPTH = 2.8
+WASHER_PAD = (2.5, 3.0)  # 凸点 x、y 尺寸
+# 悬臂按 0.7 mm 变形估算：应变 3·t·δ/(2L²) ≈ 1.0%（PETG 可反复弯），
+# 每片推力 3EIδ/L³ ≈ 2.6 N（E ≈ 2 GPa），三片约 5～8 N，只用来消轴向晃动
+
+# ---- 风载和手力估算（板中心受 10 N 推力，2 倍余量 → 20 N）----
+# 板中心离转向轴水平约 0.18 m，转向力矩 ≤ 20 N × 0.18 m ≈ 3.6 N·m，
+# 蜗轮节圆切向力（= 蜗杆轴向力）Fa ≈ 3.6 / 0.045 ≈ 80 N：
+# - 轴向推力：+y 由螺纹平端面压 J3 端面（半圈环面约 35 mm²，≈ 2 MPa）；−y 由螺纹倒角锥面
+#   压 J2 孔边（半圈窄环约 6 mm²，≈ 13 MPa，PETG 压缩强度约 50 MPa）。
+# - 径向分离力 ≤ Fa·tan45° ≈ 80 N（45° 齿面一侧），J2、J3 各约 40 N，经孔下半边的 45° 斜面
+#   一半变成向上的力，由盖子的燕尾榫承受（榫面约 10.5 × 4 mm，剪应力 ≈ 1 MPa）。
+# - 限位：手在手轮边缘用 20 N 硬拧（0.6 N·m），经 60:1、效率 0.2～0.4 到转盘约 7～14 N·m，
+#   凸块（r = 26.5）受 270～540 N，接触面约 28 mm²，≈ 10～19 MPa，到限位后不要硬拧。
+# - 台阶螺丝：掀翻力矩约 20 N × 0.15 m = 3 N·m，由螺丝头压托架底面承受（力臂约 11 mm，
+#   ≈ 270 N）；M12 螺纹在转盘里旋合 13 mm，牙根剪切面约 245 mm²，≈ 1 MPa。
+
+# ---- 挂钩本体（照 v2 的侧面轮廓）----
+HOOK_SHELF_END = YAW_AXIS_Y + 36.0  # 托架末端
+BRACE_END_Y = 94.0  # 外腿斜撑和托架底面的交点：让开螺丝头（y ≥ 96）
+
+# ---- 蜗杆托架：挂钩 +x 侧伸出一条横梁，三处托住蜗杆的轴颈 ----
+# 挂钩侧放打印（+x 朝上）：托架孔的 +x 一侧是打印时的孔顶。孔上半边做不成
+# （上半边的材料下面就是孔，没有东西托着），所以托架只托下半边，
+# 下半边靠 +x 的地方做成 45° 斜面（泪滴）。上半边是单独打印的盖子，沿 y 滑进燕尾槽。
+JOURNAL_CLEAR = 0.25  # 轴颈径向间隙
+BORE_R = WORM_JOURNAL_D / 2 + JOURNAL_CLEAR  # 6.25
+THRUST_CLEAR = 0.2  # 蜗杆端面到托架端面的轴向间隙
+CRADLE_X0 = HOOK_WIDTH / 2  # 35：横梁贴着挂钩 +x 侧面
+CRADLE_X1 = 68.0  # 托架外侧面
+BEAM_TOP = WORM_Z - (WORM_PITCH_D / 2 + WORM_ADDENDUM) - 0.7  # 6.5：螺纹段下面留 0.7
+# J2、J3 挨着蜗轮：齿圈（r ≤ 45.8，z ≥ DISC_BOT）在 x ≤ 42.8 处。托架高于转盘底面的部分
+# 从 x = 43.3 起按 45° 往上长（侧放打印不悬空），离齿圈 ≥ 0.5
+CRADLE_LEFT_X = 43.3
+CRADLE_LEFT_Z = DISC_BOT - 0.5
+CAP_WALL = 2.0
+CAP_GAP = 0.15  # 盖子和托架、燕尾的间隙
+CAP_LEN = 10.5
+GROOVE_Z = 11.0  # 燕尾槽中心高（托架 +x 侧面上）
+GROOVE_H = 4.0  # 槽口高
+GROOVE_DEPTH = 2.0
+GROOVE_UNDERCUT = 15.0  # 燕尾斜角（度）
+GROOVE_END_WALL = 1.0  # 槽一端封死，盖子滑到这里停住
+WORM_INSERT_DIR = (0.0, 0.0, -1.0)  # 蜗杆从上面竖直放进托架
+
+
+def _thread_cone_y(r):
+    """蜗杆螺纹段 −y 端倒角锥面在半径 r 处的 y（蜗杆局部坐标，见 _worm_thread）"""
+    return -WORM_THREAD_HALF + (r - (WORM_JOURNAL_D / 2 - 0.5)) * np.tan(np.radians(50))
+
+
+# 三处托架的 y 范围（装配坐标）：J1 在手轮后面，J2、J3 在螺纹段两端。
+# 轴向推力由托架端面承受：+y 由螺纹平端面（局部 y = 17）顶 J3 的 −y 端面，
+# −y 由螺纹倒角锥面顶 J2 的 +y 端面（在孔边 r = BORE_R 处接触）
+CRADLES = (
+    (WORM_JOURNALS[0][0] + YAW_AXIS_Y, WORM_JOURNALS[0][1] + YAW_AXIS_Y),
+    (
+        WORM_JOURNALS[1][0] + YAW_AXIS_Y,
+        _thread_cone_y(BORE_R) - THRUST_CLEAR + YAW_AXIS_Y,
+    ),
+    (WORM_THREAD_HALF + THRUST_CLEAR + YAW_AXIS_Y, WORM_JOURNALS[2][1] + YAW_AXIS_Y),
+)
+# 燕尾槽的 y 范围：一端开口（盖子从没有托架的光轴段滑进来），另一端封死。
+# J1、J3 的盖子从 +y 滑进（J3 从轴端套进），J2 的盖子从 −y 滑进
+_GROOVE_SIDE = (-1, +1, -1)  # 封死的一端：−1 = −y 端，+1 = +y 端
+CRADLE_TOP_Z = WORM_Z  # 托架顶面（孔中心高）
+CAP_TOP_Z = WORM_Z + BORE_R + CAP_WALL  # 盖子顶面 24.55，给 Task 4 转盘座避让用
+
+
+def yaw_matrix(yaw_deg):
+    """转盘坐标 → 装配坐标（同 v2）"""
+    return _yaw_matrix(yaw_deg)
+
+
+def worm_local_to_assembly():
+    """蜗杆局部坐标（轴 +y，啮合段中心 y = 0）→ 装配坐标：轴线 x = WORM_AXIS_X、z = WORM_Z，
+    啮合段中心在 y = YAW_AXIS_Y"""
+    m = np.eye(4)
+    m[:3, 3] = [WORM_AXIS_X, YAW_AXIS_Y, WORM_Z]
+    return m
+
+
+def place_worm(yaw_deg=0.0):
+    """整根蜗杆（含手轮），装配坐标，相位与转盘转角 yaw 啮合"""
+    if "worm_full" not in _WORM_CACHE:
+        _WORM_CACHE["worm_full"] = make_worm(with_wheel=True)
+    worm = _WORM_CACHE["worm_full"].copy()
+    worm.apply_transform(
+        trimesh.transformations.rotation_matrix(worm_phase(yaw_deg), [0, -1, 0])
+    )
+    worm.apply_transform(worm_local_to_assembly())
+    return worm
+
+
+def _extrude_xz(poly, y0, y1):
+    """(x, z) 截面沿 y 拉伸到 [y0, y1]"""
+    m = trimesh.creation.extrude_polygon(poly, y1 - y0)
+    # 局部 (u, v, w) → (u, y1 − w, v)，行列式 +1
+    m.apply_transform(
+        np.array([[1, 0, 0, 0], [0, 0, -1, y1], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    return m
+
+
+def _revolve_rz(poly, a0_deg, a1_deg, segments=360):
+    """(r, z) 截面绕 z 轴从 a0 转到 a1（度），转盘坐标"""
+    cs = manifold3d.CrossSection([np.asarray(orient(poly, 1.0).exterior.coords)[:-1]])
+    n = max(4, int(segments * (a1_deg - a0_deg) / 360))
+    m = manifold3d.Manifold.revolve(cs, n, a1_deg - a0_deg).rotate((0, 0, a0_deg))
+    return _manifold_to_trimesh(m)
+
+
+def _stop_section():
+    """限位凸块的径向截面 (r, z)：顶面窄、两侧 45°，底部伸进托架 1 mm"""
+    lo = SHELF_TOP - 1.0
+    top = SHELF_TOP + STOP_H
+    a, b = STOP_R - STOP_TOP_W / 2, STOP_R + STOP_TOP_W / 2
+    d = top - lo
+    return Polygon([(a - d, lo), (b + d, lo), (b, top), (a, top)])
+
+
+def _teardrop(cx, cy, r, n=96):
+    """泪滴形孔截面：圆 + 朝 +x 的 45° 尖顶（两条切线交在 (cx + r√2, cy)）"""
+    a = np.radians(np.linspace(45, 315, n))
+    pts = np.column_stack([cx + r * np.cos(a), cy + r * np.sin(a)])
+    return Polygon(np.vstack([pts, [cx + r * np.sqrt(2), cy]]))
+
+
+def _bore_xz():
+    """托架孔 (x, z)：圆孔 + 朝 +x 的 45° 泪滴（下半边那条斜面起作用）"""
+    return _teardrop(WORM_AXIS_X, WORM_Z, BORE_R)
+
+
+def _cradle_xz():
+    """蜗杆托架截面 (x, z)：只托孔的下半边，顶面在孔中心高；
+    左边从 (CRADLE_LEFT_X, CRADLE_LEFT_Z) 起 45° 往上，避开蜗轮齿圈"""
+    box = Polygon(
+        [
+            (CRADLE_LEFT_X - (CRADLE_LEFT_Z - BEAM_TOP + 1), BEAM_TOP - 1),
+            (CRADLE_X1, BEAM_TOP - 1),
+            (CRADLE_X1, CRADLE_TOP_Z),
+            (CRADLE_LEFT_X + (CRADLE_TOP_Z - CRADLE_LEFT_Z), CRADLE_TOP_Z),
+        ]
+    )
+    return box.difference(_bore_xz())
+
+
+def _groove_xz(clear=0.0):
+    """托架 +x 侧面上的燕尾槽截面 (x, z)：槽口高 GROOVE_H，往里越深越宽。
+    clear > 0 时往里缩，得到盖子上的燕尾榫"""
+    t = np.tan(np.radians(GROOVE_UNDERCUT)) * GROOVE_DEPTH
+    x1, x0 = CRADLE_X1, CRADLE_X1 - GROOVE_DEPTH
+    z0, z1 = GROOVE_Z - GROOVE_H / 2, GROOVE_Z + GROOVE_H / 2
+    g = Polygon(
+        [
+            (x1 + 0.6, z0),
+            (x1 + 0.6, z1),
+            (x1, z1),
+            (x0, z1 + t),
+            (x0, z0 - t),
+            (x1, z0),
+        ]
+    )
+    if clear > 0:
+        g = g.buffer(-clear, join_style="mitre")
+    return g
+
+
+def _groove_y(i):
+    """第 i 处托架燕尾槽的 y 范围（一端封死、一端开口）"""
+    y0, y1 = CRADLES[i]
+    if _GROOVE_SIDE[i] < 0:
+        return y0 + GROOVE_END_WALL, y1 + 1.0
+    return y0 - 1.0, y1 - GROOVE_END_WALL
+
+
+def _cap_y0(i):
+    """第 i 个盖子滑到位后的 y 起点：顶住燕尾槽封死的一端，留 0.1"""
+    g0, g1 = _groove_y(i)
+    if _GROOVE_SIDE[i] < 0:
+        return g0 + 0.1
+    return g1 - 0.1 - CAP_LEN
+
+
+def _cap_xz():
+    """盖子截面（相对蜗杆轴线的 dx, dz）：罩住轴颈上半边，往 +x 盖过托架顶面，
+    再沿托架 +x 侧面往下，燕尾榫插进槽里。盖子沿 y 滑进去，不靠弹性卡扣，
+    蜗杆被往上推（齿面 45° 一侧的分离力经孔的斜面变成向上的力）时由燕尾榫承受"""
+    ox, oz = WORM_AXIS_X, WORM_Z
+    top = BORE_R + CAP_WALL
+    right = CRADLE_X1 - ox  # 15
+    body = Polygon(
+        [
+            (-top, CAP_GAP),
+            (right + CAP_GAP, CAP_GAP),
+            (right + CAP_GAP, GROOVE_Z - GROOVE_H / 2 - 1.2 - oz),
+            (right + CAP_GAP + CAP_WALL, GROOVE_Z - GROOVE_H / 2 - 1.2 - oz),
+            (right + CAP_GAP + CAP_WALL, top),
+            (-top, top),
+        ]
+    )
+    body = body.difference(Point(0, 0).buffer(BORE_R, quad_segs=64))
+    tongue = affinity.translate(_groove_xz(CAP_GAP), -ox, -oz)
+    return orient(body.union(tongue), 1.0)
+
+
+def make_worm_cap():
+    """蜗杆托架的盖子（三处通用，打印 3 个）。局部坐标：蜗杆轴线在 x = z = 0，沿 +y 长 CAP_LEN。
+    截面贴平台打印（print_orient_cap），各面都是竖直的"""
+    return _extrude_xz(_cap_xz(), 0.0, CAP_LEN)
+
+
+def place_worm_caps():
+    """三个盖子滑到位后的位置（装配坐标），合成一个 mesh"""
+    caps = []
+    for i in range(len(CRADLES)):
+        c = make_worm_cap()
+        c.apply_translation([WORM_AXIS_X, _cap_y0(i), WORM_Z])
+        caps.append(c)
+    return trimesh.util.concatenate(caps)
+
+
+def print_orient_cap(cap):
+    """盖子打印朝向：截面贴平台（局部 +y 朝上）"""
+    cap = cap.copy()
+    cap.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    return _to_bed(cap)
+
+
+def _hook_profile():
+    """挂钩侧面轮廓 (y, z)：照 v2，托架顶面平整；斜撑在 BRACE_END_Y 接上托架底面"""
+    y_in = INNER_LEG_Y - INNER_LEG
+    y_out = BAR_THICKNESS + OUTER_LEG
+    return Polygon(
+        [
+            (y_in, -LEG_DEPTH),
+            (INNER_LEG_Y, -LEG_DEPTH),
+            (INNER_LEG_Y, 0),
+            (BAR_THICKNESS, 0),
+            (BAR_THICKNESS, -LEG_DEPTH),
+            (y_out, -LEG_DEPTH),
+            (BRACE_END_Y, SHELF_BOT),
+            (HOOK_SHELF_END, SHELF_BOT),
+            (HOOK_SHELF_END, SHELF_TOP),
+            (y_in, SHELF_TOP),
+        ]
+    )
+
+
+def _washer_fingers():
+    """3 片悬臂垫圈：返回 (要挖掉的槽, 悬臂和凸点)，装配坐标。
+    悬臂都沿 y 方向：侧放打印（+x 朝上）时每一层切片里悬臂都连着根部，不会浮空"""
+    pockets, arms = [], []
+    px_half, py_half = WASHER_PAD[0] / 2, WASHER_PAD[1] / 2
+    for a in np.radians(WASHER_ANGLES):
+        px = WASHER_R * np.cos(a)
+        py = WASHER_R * np.sin(a) + YAW_AXIS_Y
+        s = 1.0 if np.sin(a) <= 1e-9 else -1.0  # 根部沿 ±y 背离转轴，不碰中间的螺丝孔
+        root = py - s * WASHER_ARM_L
+        tip = py + s * py_half
+        ya, yb = sorted((root, py + s * (py_half + 1.5)))
+        pockets.append(
+            _box(
+                px - WASHER_ARM_W / 2 - 1.5,
+                px + WASHER_ARM_W / 2 + 1.5,
+                ya,
+                yb,
+                SHELF_TOP - WASHER_POCKET_DEPTH,
+                SHELF_TOP + 1,
+            )
+        )
+        ya, yb = sorted((root - s * 0.5, tip))
+        arms.append(
+            _box(
+                px - WASHER_ARM_W / 2,
+                px + WASHER_ARM_W / 2,
+                ya,
+                yb,
+                SHELF_TOP - WASHER_ARM_T,
+                SHELF_TOP,
+            )
+        )
+        arms.append(
+            _box(
+                px - px_half,
+                px + px_half,
+                py - py_half,
+                py + py_half,
+                SHELF_TOP - 0.01,
+                WASHER_PAD_TOP,
+            )
+        )
+    return pockets, arms
+
+
+def build_hook(with_washer=True):
+    """新挂钩（装配坐标）：v2 的扣方钢部分 + 平整的托架顶面（转向轴处台阶螺丝通孔、
+    限位凸块、弹性垫圈）+ +x 侧的蜗杆托架（三处托住蜗杆轴颈）。
+    with_washer=False 去掉弹性垫圈，转盘和挂钩的干涉检查用。"""
+    hook = trimesh.creation.extrude_polygon(_hook_profile(), HOOK_WIDTH)
+    hook.apply_transform(
+        np.array([[0, 0, 1, 0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    hook.apply_translation([-HOOK_WIDTH / 2, 0, 0])
+    y_first, y_last = CRADLES[0][0], CRADLES[-1][1]
+    beam = [
+        # 横梁：方钢上方那段坐在方钢顶面（z ≥ 0），托架段往下并进托架
+        _box(CRADLE_X0 - 0.5, CRADLE_X1, y_first, BAR_THICKNESS, 0, BEAM_TOP),
+        _box(CRADLE_X0 - 0.5, CRADLE_X1, BAR_THICKNESS, y_last, SHELF_BOT, BEAM_TOP),
+    ]
+    cradles = [_extrude_xz(_cradle_xz(), y0, y1) for y0, y1 in CRADLES]
+    stop = _revolve_rz(_stop_section(), 180 - STOP_HALF_DEG, 180 + STOP_HALF_DEG)
+    stop.apply_translation([0, YAW_AXIS_Y, 0])
+    hook = trimesh.boolean.union([hook] + beam + cradles + [stop], engine="manifold")
+
+    cuts = [_extrude_xz(_groove_xz(), *_groove_y(i)) for i in range(len(CRADLES))]
+    # 台阶螺丝通孔：侧放打印时 +x 朝上，孔顶做泪滴；转盘被蜗杆推向 −x，受力在圆的一侧
+    hole = _teardrop(0, 0, BOLT_HOLE_D / 2)
+    hole = trimesh.creation.extrude_polygon(hole, SHELF_TOP - SHELF_BOT + 2)
+    hole.apply_translation([0, YAW_AXIS_Y, SHELF_BOT - 1])
+    cuts.append(hole)
+    clamp_cutter = make_thread_hole_cutter(INNER_LEG + 4, roof_dir=(1, 0))
+    clamp_cutter.apply_transform(_Z_TO_Y)
+    clamp_cutter.apply_translation([0, CLAMP_CUTTER_Y0, CLAMP_Z])
+    cuts.append(clamp_cutter)
+    pockets, arms = _washer_fingers()
+    if with_washer:
+        cuts += pockets
+    hook = trimesh.boolean.difference([hook] + cuts, engine="manifold")
+    if with_washer:
+        hook = trimesh.boolean.union([hook] + arms, engine="manifold")
+    return hook
+
+
+def print_orient_hook(hook):
+    """挂钩打印朝向：侧放，+x 朝上（同 v2），轮廓面贴平台"""
+    hook = hook.copy()
+    hook.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 1, 0]))
+    return _to_bed(hook)
+
+
+def build_clamp_check(actual_thickness):
+    """实际厚度的方钢装进新挂钩，顶紧螺丝拧到螺丝尖贴住方钢。返回 (挂钩, 方钢, 螺丝)"""
+    hook = build_hook()
+    inner_face = BAR_THICKNESS - actual_thickness
+    bar = _box(-50, 50, inner_face, BAR_THICKNESS, -60, 0)
+    screw = make_clamp_knob()
+    origin_y = inner_face - CLAMP_PROTRUSION  # 螺丝局部 z=0（旋钮头外表面）的 y
+    delta = (origin_y + CLAMP_HEAD_H - 1 - CLAMP_CUTTER_Y0) % THREAD_PITCH
+    screw.apply_transform(
+        trimesh.transformations.rotation_matrix(
+            2 * np.pi * delta / THREAD_PITCH, [0, 0, 1]
+        )
+    )
+    screw.apply_transform(_Z_TO_Y)
+    screw.apply_translation([0, origin_y, CLAMP_Z])
+    return hook, bar, screw
+
+
+def build_disc():
+    """转盘（转盘坐标，z 同装配坐标）：60 齿蜗轮齿圈在下（齿宽中面在 WORM_Z），
+    上面是 r = DISC_PLATE_R 的顶板，顶面 DISC_TOP。中心 M12 内螺纹给台阶螺丝；
+    底面一条弧形槽套住挂钩上的限位凸块，槽两端在 ±YAW_STOP_DEG 挡住凸块。
+    齿圈面贴平台正着打印：顶板比齿圈小，弧形槽顶是 45° 尖顶，都不悬空。"""
+    wheel = make_worm_wheel()
+    wheel.apply_translation([0, 0, WORM_Z])
+    core = trimesh.creation.cylinder(
+        radius=WHEEL_RIM_R_IN + 0.5,
+        segment=[[0, 0, DISC_BOT], [0, 0, DISC_TOP]],
+        sections=180,
+    )
+    plate = trimesh.creation.cylinder(
+        radius=DISC_PLATE_R,
+        segment=[[0, 0, WORM_Z + WHEEL_FACE / 2 - 0.5], [0, 0, DISC_TOP]],
+        sections=180,
+    )
+    disc = trimesh.boolean.union([wheel, core, plate], engine="manifold")
+    thread = make_thread_hole_cutter(DISC_TOP - DISC_BOT + 2)
+    thread.apply_translation([0, 0, DISC_BOT - 1])
+    # 弧形槽：凸块截面放大 STOP_CLEAR，顶上加 45° 尖顶；两端是径向平面
+    sec = _stop_section().buffer(STOP_CLEAR, join_style="mitre")
+    (x0, z0, x1, z1) = sec.bounds
+    top_pts = [p for p in sec.exterior.coords if p[1] > z1 - 1e-6]
+    a, b = min(p[0] for p in top_pts), max(p[0] for p in top_pts)
+    roof = Polygon([(a, z1 - 0.01), (b, z1 - 0.01), ((a + b) / 2, z1 + (b - a) / 2)])
+    sec = sec.union(roof)
+    sec = sec.union(
+        Polygon([(x0, z0 - 2), (x1, z0 - 2), (x1, z0 + 0.1), (x0, z0 + 0.1)])
+    )
+    half = YAW_STOP_DEG + STOP_HALF_DEG
+    channel = _revolve_rz(sec, 180 - half, 180 + half)
+    return trimesh.boolean.difference([disc, thread, channel], engine="manifold")
+
+
+def make_disc_bolt():
+    """台阶螺丝：螺丝头（带防滑凹槽）在下，z = 0 起；光杆 Ø16 是转盘的转轴；
+    顶上 M12 外螺纹拧进转盘。螺丝头贴平台竖着打印。"""
+    head = trimesh.creation.cylinder(
+        radius=BOLT_HEAD_D / 2, segment=[[0, 0, 0], [0, 0, BOLT_HEAD_H]], sections=96
+    )
+    grips = []
+    for i in range(12):
+        a = 2 * np.pi * i / 12
+        g = trimesh.creation.cylinder(radius=2.5, height=BOLT_HEAD_H + 2, sections=32)
+        g.apply_translation(
+            [BOLT_HEAD_D / 2 * np.cos(a), BOLT_HEAD_D / 2 * np.sin(a), BOLT_HEAD_H / 2]
+        )
+        grips.append(g)
+    head = trimesh.boolean.difference([head] + grips, engine="manifold")
+    shoulder = trimesh.creation.cylinder(
+        radius=BOLT_SHOULDER_D / 2,
+        segment=[[0, 0, BOLT_HEAD_H - 0.5], [0, 0, BOLT_HEAD_H + BOLT_SHOULDER_LEN]],
+        sections=96,
+    )
+    rod = make_thread_rod(BOLT_THREAD_LEN + 1)
+    rod.apply_translation([0, 0, BOLT_HEAD_H + BOLT_SHOULDER_LEN - 1])
+    return trimesh.boolean.union([head, shoulder, rod], engine="manifold")
+
+
+def place_disc_bolt(yaw_deg=0.0):
+    """台阶螺丝拧紧在转盘上（台阶顶住转盘底面），装配坐标；螺纹相位与转盘内螺纹一致"""
+    bolt = make_disc_bolt()
+    rod_start = BOLT_Z0 + BOLT_HEAD_H + BOLT_SHOULDER_LEN - 1
+    cutter_start = DISC_BOT - 1
+    delta = (rod_start - cutter_start) % THREAD_PITCH
+    bolt.apply_transform(
+        trimesh.transformations.rotation_matrix(
+            2 * np.pi * delta / THREAD_PITCH, [0, 0, 1]
+        )
+    )
+    bolt.apply_translation([0, 0, BOLT_Z0])
+    bolt.apply_transform(yaw_matrix(yaw_deg))
+    return bolt
