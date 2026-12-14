@@ -642,3 +642,183 @@ def test_nut_slider_printable_upright():
 def test_small_parts_printable():
     _check_print(make_screw_clip(), min_bed=50)
     _check_print(make_seat_screw(), min_bed=100)
+
+
+# ===================== Task 5：板托撑杆一体件 =====================
+
+from foil_reflector_bracket import (  # noqa: E402
+    BOARD_SIZE,
+    BOARD_THICK,
+    KNUCKLE_R,
+    TRAY_T,
+    screen_y,
+)
+
+from foil_reflector_bracket_v3 import (  # noqa: E402
+    BOARD_SETBACK,
+    CROSSBAR_R,
+    STRUT_LB,
+    STRUT_LEN,
+    STRUT_TOP_Z,
+    TRAY_BORE_R,
+    board_mesh,
+    build_tray_strut,
+    make_pivot_pin,
+    place_pivot_pins,
+    place_strut,
+    print_orient_pivot_pin,
+    print_orient_tray_strut,
+    strut_ends,
+    strut_fold_angle,
+    strut_matrix,
+    tilt_matrix,
+)
+
+TILTS5 = [0, 10, 20, 30, 40]
+
+
+@pytest.fixture(scope="module")
+def tray_strut():
+    return build_tray_strut()
+
+
+def _placed(tilt, tray_strut):
+    tray, strut = tray_strut
+    return (
+        tray.copy().apply_transform(tilt_matrix(tilt)),
+        strut.copy().apply_transform(strut_matrix(tilt)),
+    )
+
+
+@pytest.mark.parametrize("tilt", TILTS5)
+def test_strut_reaches_nut(tilt):
+    # 撑杆上端（横梁中心）随板托转；下端叉板的销轴中心正好在滑块销轴上
+    top, ring = strut_ends(tilt)  # 转盘坐标
+    assert ring == pytest.approx([0, nut_y(tilt), PIVOT_Z], abs=0.05)
+    assert top == pytest.approx(
+        (tilt_matrix(tilt) @ [0, STRUT_LB, STRUT_TOP_Z, 1])[:3], abs=1e-9
+    )
+    assert np.linalg.norm(top - ring) == pytest.approx(STRUT_LEN, abs=0.05)
+
+
+def test_strut_top_flush_with_board_face():
+    # 横梁顶面和板托顶面（粘 KT 板那面）齐平：一体打印时横梁和板托一起贴平台
+    assert STRUT_TOP_Z + CROSSBAR_R == pytest.approx(KNUCKLE_R + TRAY_T)
+
+
+def test_strut_fork_captive():
+    """叉板 + 两根短销（短销按进叉板）：装好不碰滑块；抬 1 mm 或左右窜 3 mm 就顶住"""
+    fork = trimesh.util.concatenate([place_strut(20), place_pivot_pins(20)])
+    nut = place_nut(20)
+    assert clash_volume(fork, nut) < 1e-3
+    up = fork.copy().apply_translation([0, 0, 1.0])
+    assert clash_volume(up, nut) > 0.1
+    for dx in (-3.0, 3.0):
+        side = fork.copy().apply_translation([dx, 0, 0])
+        assert clash_volume(side, nut) > 0.1
+    # 叉板单独抬 1 mm 也被短销顶住（短销留在滑块里时）
+    up = place_strut(20).apply_translation([0, 0, 1.0])
+    assert clash_volume(up, place_pivot_pins(20)) > 0.1
+
+
+def test_pivot_pins_press_fit_in_cheeks():
+    """短销和叉板孔只靠三条压溃筋过盈（紧配合），不是整圈干涉"""
+    v = clash_volume(place_strut(20), place_pivot_pins(20))
+    assert 0.5 < v < 10.0
+
+
+def test_tray_strut_fits_bed_and_turns(tray_strut):
+    tray, strut = tray_strut
+    both = trimesh.util.concatenate([tray, strut])
+    assert max(both.extents[:2]) <= 180
+    assert clash_volume(tray, strut) < 1e-3  # 一体打印后能转
+    # 从打印折叠状态一路转到 40° 工作角，撑杆不碰板托
+    phi_max = max(strut_fold_angle(t) for t in TILTS5)
+    for phi in np.arange(0, phi_max + 2.5, 2.5):
+        m = trimesh.transformations.rotation_matrix(
+            np.radians(phi), [1, 0, 0], point=[0, STRUT_LB, STRUT_TOP_Z]
+        )
+        assert clash_volume(tray, strut.copy().apply_transform(m)) < 1e-3, phi
+
+
+def test_crossbar_free_and_captive(tray_strut):
+    tray, strut = tray_strut
+    # 横梁在套管里径向间隙 ≥ 0.4：打完就能转
+    assert TRAY_BORE_R - CROSSBAR_R >= 0.4 - 1e-9
+    # 横梁往开口（粘 KT 板那面）挪 1 mm 被唇挡住；反方向挪 1 mm 被管壁挡住
+    for dz in (1.0, -1.0):
+        moved = strut.copy().apply_translation([0, 0, dz])
+        assert clash_volume(tray, moved) > 0.1, dz
+    # 横梁不能沿套管窜出来：撑杆左右挪 1 mm，腿内侧就顶到套管端面
+    for dx in (-1.0, 1.0):
+        moved = strut.copy().apply_translation([dx, 0, 0])
+        assert clash_volume(tray, moved) > 0.1, dx
+
+
+def test_board_inner_edge_at_setback():
+    b = board_mesh()
+    assert b.bounds[0][1] == pytest.approx(BOARD_SETBACK)
+    assert b.extents == pytest.approx([BOARD_SIZE, BOARD_SIZE, BOARD_THICK])
+    assert b.bounds[0][2] == pytest.approx(KNUCKLE_R + TRAY_T)
+
+
+def board_screen_gap(yaw, tilt):
+    """KT 板最靠屋里的点离窗纱的距离（装配坐标 y）"""
+    b = board_mesh().apply_transform(tilt_matrix(tilt))
+    b.apply_transform(yaw_matrix(yaw))
+    return b.bounds[0][1] - screen_y()
+
+
+def test_board_clears_screen():
+    gaps = [
+        (board_screen_gap(y, t), y, t)
+        for y in range(-50, 51, 5)
+        for t in range(0, 41, 5)
+    ]
+    worst = min(gaps)
+    print("worst board-screen gap", worst)
+    assert worst[0] >= 20.0
+
+
+@pytest.mark.parametrize("tilt", TILTS5)
+def test_tray_strut_clear_seat_and_drive(seat, tray_strut, tilt):
+    """撑杆（腿、叉板、横撑）、短销、板托在全俯仰范围不碰转盘座（前后轴承座、导向墙、耳板）、
+    铰链销、丝杆、卡簧、台阶螺丝；短销和板托也不碰螺母滑块"""
+    tray, strut = _placed(tilt, tray_strut)
+    pins = place_pivot_pins(tilt)
+    others = [
+        seat,
+        place_hinge_pins(),
+        place_lead_screw(tilt),
+        place_screw_clip(),
+        place_seat_screws(),
+    ]
+    for part in (tray, strut, pins):
+        for other in others:
+            assert clash_volume(part, other) < 0.5
+    assert clash_volume(tray, place_nut(tilt)) < 1e-3
+    assert clash_volume(strut, place_nut(tilt)) < 1e-3
+    assert clash_volume(tray, pins) < 1e-3
+    assert clash_volume(board_mesh().apply_transform(tilt_matrix(tilt)), strut) < 0.5
+
+
+@pytest.mark.parametrize("tilt", [35, TILT_MAX])
+def test_pivot_pins_insert_from_outside(seat, tilt):
+    """俯仰 ≥ 35° 时短销能从外面沿 x 推进叉板：推进路径不碰转盘座（耳板）和台阶螺丝"""
+    pins = place_pivot_pins(tilt)
+    for p in pins.split(only_watertight=False):
+        sx = np.sign(p.centroid[0])
+        for d in (4.0, 8.0, 12.0):
+            moved = p.copy().apply_translation([sx * d, 0, 0])
+            assert clash_volume(moved, seat) < 1e-3
+            assert clash_volume(moved, place_seat_screws()) < 1e-3
+
+
+def test_tray_strut_printable(tray_strut):
+    m = print_orient_tray_strut(*tray_strut)
+    assert max(m.extents[:2]) <= 180
+    _check_print(m, min_bed=2000)
+
+
+def test_pivot_pin_printable():
+    _check_print(print_orient_pivot_pin(make_pivot_pin()), min_bed=50)

@@ -21,13 +21,17 @@ from shapely.ops import unary_union
 
 from foil_reflector_bracket import (
     BAR_THICKNESS,
+    BOARD_SIZE,
+    BOARD_THICK,
     CLAMP_CUTTER_Y0,
+    CLEAR_HOLE_D,
     CLAMP_HEAD_H,
     CLAMP_PROTRUSION,
     CLAMP_Z,
     HOOK_WIDTH,
     INNER_LEG,
     INNER_LEG_Y,
+    KNUCKLE_R,
     LEG_DEPTH,
     LUG_R,
     LUG_T,
@@ -38,6 +42,7 @@ from foil_reflector_bracket import (
     SHELF_TOP,
     THREAD_FLAT,
     THREAD_PITCH,
+    TRAY_T,
     YAW_AXIS_Y,
     _box,
     _to_bed,
@@ -1619,3 +1624,295 @@ def build_seat():
         c.apply_translation([sx * LUG_X - LUG_T / 2 - 1, 0, HINGE_Z])
         cuts.append(c)
     return trimesh.boolean.difference([seat] + cuts, engine="manifold")
+
+
+# ===================== 板托撑杆一体件（Task 5）=====================
+# 铰链坐标：原点在铰链轴上，y 沿板往外，z 垂直板面向上（同 v2）；外边抬高 tilt = 绕 x 轴转 +tilt。
+# 板托和撑杆一起打印（粘 KT 板那面朝下贴平台），撑杆折叠平放在板托底下，横梁打在板托的整宽
+# 套管里（径向间隙 0.4，打完就能转）。撑杆两条腿平行，落在叉板允许的 |x| 带
+# [PIVOT_CHEEK_X_IN, PIVOT_CHEEK_X_OUT] 里，一直延伸到下端叉板；腿在这条带里全程避开转盘座
+# 的导向墙、前后轴承座和台阶螺丝头（它们都在 PIVOT_Z − PIVOT_CHEEK_R 以下，或在销轴前后让开）。
+# 折叠时腿正好在板托平板下面，所以平板在腿那两条带上开通槽，腿躺在槽里贴平台。
+#
+# 下端装配（控制方裁定 14 的叉板 + 两根短销做法）：两片叉板夹在滑块两侧外面，
+# 两根 Ø 2·PIVOT_PIN_R 独立短销从外面穿过叉板孔，插进滑块侧板的盲孔。
+# 短销在叉板孔里靠三条压溃筋紧配合（按进去以后和叉板一起转），在滑块盲孔里有 0.2 间隙，
+# 撑杆绕它转。两条腿下端用一根横撑连死，叉板不能张开，短销也就退不出盲孔。
+# 叉板往上抬被短销挡住，左右窜 0.5 就碰滑块侧面。
+#
+# 风载（板中心 10 N × 2 = 20 N，见上面的估算）：撑杆轴向力约 75 N，两条腿 6 × 8 截面，
+# 两端铰接的欧拉临界力每条约 145 N，两条共约 290 N，余量约 3.9 倍（横梁和横撑把两条腿连成框，
+# 实际更稳）。板托平板开槽后，铰链到套管之间只有两条侧带（各 28 × 4）传弯矩，
+# 套管处弯矩约 20 N × 61 mm ≈ 1.2 N·m，每条约 0.6 N·m，弯曲应力约 8 MPa（PETG 屈服约 50 MPa）。
+TRAY_END = 140.0  # 板托平板外边（铰链 y）；折叠撑杆的叉板端在 y ≈ −27，总长 ≤ 180
+TRAY_HALF_W = 50.0
+TRAY_TOP_Z = KNUCKLE_R + TRAY_T  # 14：板托顶面 = KT 板底面 = 打印平台
+STRUT_X_IN = PIVOT_CHEEK_X_IN  # 腿和叉板内侧面 |x|
+STRUT_X_OUT = PIVOT_CHEEK_X_OUT  # 腿和叉板外侧面 |x|
+STRUT_LEG_T = 8.0  # 腿厚（垂直于撑杆、在撑杆所在的 y-z 平面里；打印时是腿高）
+CROSSBAR_R = 4.0  # 横梁半径：横梁顶面和板托顶面齐平
+TUBE_GAP = 0.4  # 横梁和套管的径向间隙
+TRAY_BORE_R = CROSSBAR_R + TUBE_GAP
+TUBE_WALL = 2.5
+TUBE_END_GAP = 0.5  # 套管端面到腿内侧
+TUBE_X = STRUT_X_IN - TUBE_END_GAP  # 14.65：套管两端顶到腿内侧，横梁不能沿套管窜
+CLIP_OPEN = 7.4  # 套管开口（朝 KT 板那面），比横梁 Ø8 窄：粘板之前横梁也掉不出来
+LEG_SLOT_GAP = 0.5  # 平板通槽离腿外侧
+LEG_SLOT_Y1 = STRUT_LB + CROSSBAR_R + 0.5  # 通槽只开到横梁外缘再过 0.5
+KNUCKLE_X1 = LUG_X - LUG_T / 2 - 0.4  # 关节外端面，离耳板 0.4（同 v2）
+KNUCKLE_X0 = KNUCKLE_X1 - 9.6
+# 折叠状态（打印状态）下叉板销轴中心：离平台（z = TRAY_TOP_Z）正好 PIVOT_CHEEK_R，叉板贴平台
+PIVOT_FOLD_Z = TRAY_TOP_Z - PIVOT_CHEEK_R  # 6.7
+PIVOT_FOLD_Y = STRUT_LB - float(
+    np.sqrt(STRUT_LEN**2 - (STRUT_TOP_Z - PIVOT_FOLD_Z) ** 2)
+)
+BRIDGE_S = (14.0, 20.0)  # 下端横撑沿撑杆离销轴的范围：0° 时越过滑块和丝杆
+BRIDGE_T = 5.0  # 横撑厚（贴平台那侧）
+# 短销：头在叉板外侧，杆穿过叉板插进滑块盲孔，杆端离盲孔底 0.2
+PIVOT_PIN_HEAD_R = 6.5
+PIVOT_PIN_HEAD_H = 3.0
+PIVOT_PIN_TIP_X = NUT_HALF_POCKET + PIN_HOLE_SKIN + 0.2  # 10.15
+# 叉板孔：孔径比短销大 0.1，三条压溃筋伸进短销 0.15（打出来是紧配合）
+CHEEK_HOLE_R = PIVOT_PIN_R + 0.1
+RIB_IN = 0.15
+RIB_HALF_W = 0.6
+
+
+def tilt_matrix(tilt_deg):
+    """铰链坐标 → 转盘坐标：绕铰链轴（x 向，y = 0，z = HINGE_Z）转 tilt"""
+    m = trimesh.transformations.rotation_matrix(np.radians(tilt_deg), [1, 0, 0])
+    m[:3, 3] = [0, 0, HINGE_Z]
+    return m
+
+
+def _teardrop_yz_down(cy, cz, r, cut=None):
+    """(y, z) 截面里的泪滴孔，尖顶朝 −z（打印时板面朝下，−z 朝上）。
+    cut 给出时尖顶在离圆心 cut 处截平（平顶宽 < 3.5，直接搭桥）"""
+    t = affinity.rotate(_teardrop(cy, cz, r), -90, origin=(cy, cz))
+    if cut is not None:
+        t = t.intersection(
+            Polygon(
+                [
+                    (cy - 2 * r, cz - cut),
+                    (cy + 2 * r, cz - cut),
+                    (cy + 2 * r, cz + 2 * r),
+                    (cy - 2 * r, cz + 2 * r),
+                ]
+            )
+        )
+    return orient(t, 1.0)
+
+
+def build_tray():
+    """板托（铰链坐标）：粘 KT 板的平板（腿那两条带开通槽）+ 两个铰链关节 + 横梁套管"""
+    plate = _box(
+        -TRAY_HALF_W, TRAY_HALF_W, BOARD_SETBACK, TRAY_END, KNUCKLE_R, TRAY_TOP_Z
+    )
+    parts = [plate]
+    for sx in (-1, 1):
+        xa, xb = sorted((sx * KNUCKLE_X0, sx * KNUCKLE_X1))
+        knuckle = trimesh.creation.cylinder(
+            radius=KNUCKLE_R, height=xb - xa, sections=96
+        )
+        knuckle.apply_transform(_X_TO_Z)
+        knuckle.apply_translation([(xa + xb) / 2, 0, 0])
+        # 关节连到平板；垫块顶到板面，打印时关节整段落在平台上
+        parts += [knuckle, _box(xa, xb, -KNUCKLE_R, BOARD_SETBACK + 1, 0, TRAY_TOP_Z)]
+    # 套管：泪滴孔尖顶朝 −z，管底比尖顶再低 TUBE_WALL
+    tube_r = TRAY_BORE_R + TUBE_WALL
+    tube_z0 = STRUT_TOP_Z - TRAY_BORE_R * np.sqrt(2) - TUBE_WALL
+    parts.append(
+        _box(-TUBE_X, TUBE_X, STRUT_LB - tube_r, STRUT_LB + tube_r, tube_z0, TRAY_TOP_Z)
+    )
+    tray = trimesh.boolean.union(parts, engine="manifold")
+    cuts = [
+        _prism_x(
+            _teardrop_yz_down(0, 0, CLEAR_HOLE_D / 2, cut=CLEAR_HOLE_D / 2 * 1.2),
+            -LUG_X,
+            LUG_X,
+        ),
+        _prism_x(
+            _teardrop_yz_down(STRUT_LB, STRUT_TOP_Z, TRAY_BORE_R),
+            -TUBE_X - 1,
+            TUBE_X + 1,
+        ),
+        # 开口：朝 KT 板，横梁打印时就躺在这条缝里的平台上
+        _box(
+            -TUBE_X - 1,
+            TUBE_X + 1,
+            STRUT_LB - CLIP_OPEN / 2,
+            STRUT_LB + CLIP_OPEN / 2,
+            STRUT_TOP_Z,
+            TRAY_TOP_Z + 1,
+        ),
+    ]
+    for sx in (-1, 1):
+        xa, xb = sorted((sx * TUBE_X, sx * (STRUT_X_OUT + LEG_SLOT_GAP)))
+        cuts.append(
+            _box(xa, xb, BOARD_SETBACK - 1, LEG_SLOT_Y1, KNUCKLE_R - 1, TRAY_TOP_Z + 1)
+        )
+    return trimesh.boolean.difference([tray] + cuts, engine="manifold")
+
+
+def _cheek_hole():
+    """叉板孔截面 (y, z)（折叠状态）：泪滴孔减去三条三角形压溃筋（在 ±y 和 +z 三个方向）"""
+    cy, cz = PIVOT_FOLD_Y, PIVOT_FOLD_Z
+    hole = _teardrop_yz_down(cy, cz, CHEEK_HOLE_R)
+    ribs = []
+    for a in (0.0, 90.0, 180.0):
+        rib = Polygon(
+            [
+                (PIVOT_PIN_R - RIB_IN, 0),
+                (CHEEK_HOLE_R + 0.3, -RIB_HALF_W),
+                (CHEEK_HOLE_R + 0.3, RIB_HALF_W),
+            ]
+        )
+        ribs.append(affinity.translate(affinity.rotate(rib, a, origin=(0, 0)), cy, cz))
+    return orient(hole.difference(unary_union(ribs)), 1.0)
+
+
+def build_strut():
+    """撑杆（铰链坐标，打印折叠状态）：横梁沿 x 过 (STRUT_LB, STRUT_TOP_Z)，两条腿沿 −y
+    平躺在平台上（z ∈ [TRAY_TOP_Z − STRUT_LEG_T, TRAY_TOP_Z]），下端两片叉板、一根横撑"""
+    cy, cz = PIVOT_FOLD_Y, PIVOT_FOLD_Z
+    xo = STRUT_X_OUT
+    crossbar = trimesh.creation.cylinder(radius=CROSSBAR_R, height=2 * xo, sections=96)
+    crossbar.apply_transform(_X_TO_Z)
+    crossbar.apply_translation([0, STRUT_LB, STRUT_TOP_Z])
+    parts = [crossbar]
+    leg_z0 = TRAY_TOP_Z - STRUT_LEG_T
+    # 叉板：销轴周围半径 PIVOT_CHEEK_R 的圆盘，贴平台那侧、销轴外侧补成方角（打印不悬空）
+    cheek = (
+        Point(cy, cz)
+        .buffer(PIVOT_CHEEK_R, quad_segs=48)
+        .union(
+            Polygon(
+                [
+                    (cy - PIVOT_CHEEK_R, cz),
+                    (cy, cz),
+                    (cy, TRAY_TOP_Z),
+                    (cy - PIVOT_CHEEK_R, TRAY_TOP_Z),
+                ]
+            )
+        )
+    )
+    for sx in (-1, 1):
+        xa, xb = sorted((sx * STRUT_X_IN, sx * xo))
+        # 腿只到横梁中心：再往外的一截转起来会翘出板面，横梁本身是圆的
+        parts.append(_box(xa, xb, cy, STRUT_LB, leg_z0, TRAY_TOP_Z))
+        parts.append(_prism_x(orient(cheek, 1.0), xa, xb))
+    parts.append(
+        _box(
+            -xo,
+            xo,
+            cy + BRIDGE_S[0],
+            cy + BRIDGE_S[1],
+            TRAY_TOP_Z - BRIDGE_T,
+            TRAY_TOP_Z,
+        )
+    )
+    strut = trimesh.boolean.union(parts, engine="manifold")
+    holes = [_prism_x(_cheek_hole(), -xo - 1, xo + 1)]
+    return trimesh.boolean.difference([strut] + holes, engine="manifold")
+
+
+def build_tray_strut():
+    """一体打印件：[板托, 撑杆]，铰链坐标，撑杆在打印折叠状态（横梁已在套管里）"""
+    return [build_tray(), build_strut()]
+
+
+def _strut_angle(tilt_deg):
+    """撑杆（销轴 → 横梁）在转盘坐标 y-z 平面里的方向角减去折叠状态的方向角"""
+    top = (tilt_matrix(tilt_deg) @ [0, STRUT_LB, STRUT_TOP_Z, 1])[:3]
+    d_dep = top - np.array([0, nut_y(tilt_deg), PIVOT_Z])
+    d_fold = np.array([0, STRUT_LB - PIVOT_FOLD_Y, STRUT_TOP_Z - PIVOT_FOLD_Z])
+    return np.arctan2(d_dep[2], d_dep[1]) - np.arctan2(d_fold[2], d_fold[1]), top
+
+
+def strut_matrix(tilt_deg):
+    """撑杆从打印折叠状态（铰链坐标）到工作状态（转盘坐标）：横梁中心跟着板托走，
+    再绕横梁轴线转到下端销轴落在滑块销轴上"""
+    ang, top = _strut_angle(tilt_deg)
+    m = trimesh.transformations.rotation_matrix(ang, [1, 0, 0])
+    m[:3, 3] = top - m[:3, :3] @ np.array([0, STRUT_LB, STRUT_TOP_Z])
+    return m
+
+
+def strut_fold_angle(tilt_deg):
+    """撑杆相对板托从折叠状态转开的角度（度），绕横梁轴线"""
+    return float(np.degrees(_strut_angle(tilt_deg)[0])) - tilt_deg
+
+
+def strut_ends(tilt_deg):
+    """(横梁中心, 下端销轴中心)，转盘坐标"""
+    m = strut_matrix(tilt_deg)
+    top = (m @ [0, STRUT_LB, STRUT_TOP_Z, 1])[:3]
+    pivot = (m @ [0, PIVOT_FOLD_Y, PIVOT_FOLD_Z, 1])[:3]
+    return top, pivot
+
+
+def place_strut(tilt_deg=0.0):
+    """工作状态的撑杆（转盘坐标）"""
+    return _cached("strut", build_strut).apply_transform(strut_matrix(tilt_deg))
+
+
+def board_mesh():
+    """KT 板（铰链坐标）：内边离铰链轴 BOARD_SETBACK，粘在板托顶面上"""
+    return _box(
+        -BOARD_SIZE / 2,
+        BOARD_SIZE / 2,
+        BOARD_SETBACK,
+        BOARD_SETBACK + BOARD_SIZE,
+        TRAY_TOP_Z,
+        TRAY_TOP_Z + BOARD_THICK,
+    )
+
+
+def make_pivot_pin():
+    """撑杆下端短销：头（z ∈ [0, PIVOT_PIN_HEAD_H]）+ Ø 2·PIVOT_PIN_R 杆，杆端倒角 0.5。
+    头贴平台竖着打印"""
+    shank_len = STRUT_X_OUT - PIVOT_PIN_TIP_X
+    h = PIVOT_PIN_HEAD_H
+    head = trimesh.creation.cylinder(
+        radius=PIVOT_PIN_HEAD_R, segment=[[0, 0, 0], [0, 0, h]], sections=96
+    )
+    prof = Polygon(
+        [
+            (0, h - 0.5),
+            (PIVOT_PIN_R, h - 0.5),
+            (PIVOT_PIN_R, h + shank_len - 0.5),
+            (PIVOT_PIN_R - 0.5, h + shank_len),
+            (0, h + shank_len),
+        ]
+    )
+    shank = _revolve_rz(prof, 0, 360, segments=96)
+    return trimesh.boolean.union([head, shank], engine="manifold")
+
+
+def place_pivot_pins(tilt_deg=0.0):
+    """两根短销（转盘坐标）：头在叉板外侧，杆朝里插进滑块盲孔。
+    装短销时先把俯仰摇到 ≥ 35°（滑块在 y ≥ 29.6）：再往前，耳板挡住沿 x 推进的路径"""
+    pins = []
+    for sx in (-1, 1):
+        p = make_pivot_pin()
+        # 局部 +z（杆的方向）转到 −sx·x（朝里）
+        p.apply_transform(
+            trimesh.transformations.rotation_matrix(-sx * np.pi / 2, [0, 1, 0])
+        )
+        p.apply_translation(
+            [sx * (STRUT_X_OUT + PIVOT_PIN_HEAD_H), nut_y(tilt_deg), PIVOT_Z]
+        )
+        pins.append(p)
+    return trimesh.util.concatenate(pins)
+
+
+def print_orient_tray_strut(tray, strut):
+    """板托 + 撑杆打印朝向：粘 KT 板那面朝下（绕 y 转 180°），合成一个 mesh"""
+    m = trimesh.util.concatenate([tray, strut])
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [0, 1, 0]))
+    return _to_bed(m)
+
+
+def print_orient_pivot_pin(pin):
+    """短销打印朝向：头贴平台"""
+    return _to_bed(pin.copy())
