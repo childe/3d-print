@@ -857,3 +857,106 @@ def test_tray_strut_printable(tray_strut):
 
 def test_pivot_pin_printable():
     _check_print(print_orient_pivot_pin(make_pivot_pin()), min_bed=50)
+
+
+# ===================== 整机装配与全范围检查（Task 6）=====================
+import itertools  # noqa: E402
+
+from foil_reflector_bracket_v3 import assemble  # noqa: E402
+
+GRID = [(y, t) for y in range(-50, 51, 10) for t in range(0, 41, 10)] + [
+    (-50, 40),
+    (50, 40),
+    (47.5, 32),
+]
+
+PARTS = {
+    "hook", "bar", "worm", "worm_caps", "disc", "disc_bolt", "disc_lock_pin", "seat",
+    "seat_screws", "lead_screw", "screw_clip", "nut", "tray", "strut", "pivot_pins",
+    "board", "hinge_pins", "clamp_knob",
+}  # fmt: skip
+
+# 真正的配合对 → 允许的干涉体积上限（mm³）。配合对也要检查，只是上限按配合方式定：
+# 螺纹、销孔、卡扣按设计都留了间隙，实测 ≈ 0，给 2 兜住网格误差；
+# 蜗杆和蜗轮啮合仍按 0.5（place_worm(yaw) 已带啮合相位）；
+# 挂钩和转盘之间是弹性垫圈的预压（实测约 17.5），上限 20，另外用不带垫圈的挂钩按 0.5 查。
+MATING = {
+    frozenset(("lead_screw", "nut")): 2.0,  # 梯形螺纹
+    frozenset(("disc_bolt", "disc")): 2.0,  # M12 螺纹
+    frozenset(("seat_screws", "disc")): 2.0,  # M12 螺纹
+    frozenset(("seat_screws", "seat")): 2.0,  # 光杆穿底板
+    frozenset(("hinge_pins", "seat")): 2.0,  # M12 螺纹（耳板）
+    frozenset(("clamp_knob", "hook")): 2.0,  # M12 螺纹
+    frozenset(("pivot_pins", "nut")): 2.0,  # 短销插滑块盲孔
+    frozenset(("pivot_pins", "strut")): 2.0,  # 短销穿叉板孔
+    frozenset(("disc_lock_pin", "disc")): 2.0,  # 方销插转盘方孔
+    frozenset(("disc_lock_pin", "disc_bolt")): 2.0,  # 方销卡螺丝竖槽
+    frozenset(("worm", "disc")): 0.5,  # 蜗杆蜗轮啮合
+    frozenset(("hook", "disc")): 20.0,  # 弹性垫圈预压
+    frozenset(("worm_caps", "hook")): 2.0,  # 盖子燕尾 + 卡扣
+    frozenset(("screw_clip", "lead_screw")): 2.0,  # 卡簧卡在轴颈槽里
+    frozenset(("screw_clip", "seat")): 2.0,  # 卡簧贴后轴承座
+    frozenset(("tray", "strut")): 2.0,  # 横梁在套管里
+}
+CLASH_MAX = 0.5
+
+
+@pytest.fixture(scope="module", params=GRID, ids=[f"yaw{y}-tilt{t}" for y, t in GRID])
+def pose(request):
+    """模块级参数：pytest 按姿态分组跑下面几个测试，assemble 的缓存能命中"""
+    return request.param
+
+
+def _aabb_overlap(a, b):
+    return bool(
+        np.all(a.bounds[0] <= b.bounds[1]) and np.all(b.bounds[0] <= a.bounds[1])
+    )
+
+
+def test_assemble_returns_every_part_as_copies():
+    p = assemble(0, 20)
+    assert set(p) == PARTS
+    for k, m in p.items():
+        assert m.is_watertight, k
+    # 返回的是副本：改了不影响下一次装配
+    y0 = p["board"].bounds[0][1]
+    p["board"].apply_translation([0, -100, 0])
+    assert assemble(0, 20)["board"].bounds[0][1] == pytest.approx(y0)
+
+
+def test_full_range_no_clash(pose):
+    yaw, tilt = pose
+    p = assemble(yaw, tilt)
+    names = [k for k in p if k != "bar"]
+    bad = []
+    for a, b in itertools.combinations(names, 2):
+        if not _aabb_overlap(p[a], p[b]):  # 包围盒不重叠，肯定不碰
+            continue
+        limit = MATING.get(frozenset((a, b)), CLASH_MAX)
+        v = clash_volume(p[a], p[b])
+        if v >= limit:
+            bad.append((yaw, tilt, a, b, round(v, 4)))
+    assert bad == []
+
+
+def test_full_range_disc_clears_hook_without_washer(pose, hook_plain):
+    """挂钩 ↔ 转盘在配合表里只因为垫圈预压放宽到 20；去掉垫圈后必须 < 0.5"""
+    yaw, tilt = pose
+    assert clash_volume(assemble(yaw, tilt)["disc"], hook_plain) < CLASH_MAX
+
+
+@pytest.mark.parametrize("t", [54, 55, 57])
+def test_board_clears_screen_full_range(pose, t):
+    yaw, tilt = pose
+    p = assemble(yaw, tilt, t)
+    assert p["board"].bounds[0][1] - screen_y(t) >= 20.0
+
+
+def test_nothing_protrudes_past_17mm(pose):
+    yaw, tilt = pose
+    p = assemble(yaw, tilt)
+    skip = ("bar", "board", "clamp_knob")
+    lo = min(m.bounds[0][1] for k, m in p.items() if k not in skip)
+    assert lo >= -PROTRUDE_MAX - 1e-6
+    # 复用的 v2 顶紧旋钮按 v2 已验收的 18 mm 查（控制方裁定 9）
+    assert p["clamp_knob"].bounds[0][1] >= -CLAMP_PROTRUDE_MAX - 1e-6

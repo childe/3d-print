@@ -11,6 +11,8 @@
 风载：按板中心受 10 N 推力、2 倍余量估算。
 """
 
+import functools
+
 import manifold3d
 import numpy as np
 import trimesh
@@ -1964,3 +1966,74 @@ def print_orient_tray_strut(tray, strut):
 def print_orient_pivot_pin(pin):
     """短销打印朝向：头贴平台"""
     return _to_bed(pin.copy())
+
+
+# ===================== 整机装配（Task 6）=====================
+# 不随转向、俯仰变的零件只造一次（_cached 返回副本）。
+# 挂钩用带弹性垫圈的实件；垫圈凸点和转盘底面的预压干涉由测试单独处理。
+#
+# 弹性垫圈推力和转动部分重量的比较（按 assemble() 的网格体积 × PETG 1.27 g/cm³，100% 填充）：
+#   转盘 ≈ 90 g、转盘座 ≈ 100 g、板托 ≈ 65 g、撑杆 ≈ 22 g、丝杆 ≈ 17 g、螺母滑块 ≈ 13 g、
+#   台阶螺丝 ≈ 10 g、铰链销 ≈ 7 g、座螺丝 ≈ 5 g、短销 / 卡簧 / 方销 ≈ 2 g，合计约 330 g；
+#   KT 板 300 × 300 × 5 按 0.03 g/cm³ ≈ 14 g，铝箔约 4 g。总计约 350 g ≈ 3.4 N
+#   （常用 15～40% 填充时实际更轻，约 2～2.5 N）。
+# 垫圈推力：压进 0.4（螺丝头贴住托架底面后）时约 6 N，压进 0.7 时约 10 N，都大于 3.4 N。
+# 所以转盘不是靠重力坐在托架上：垫圈把整个转动部分往上顶，直到台阶螺丝头贴住托架底面，
+# 转盘底面离托架顶面 HEAD_GAP = 0.3。往上掀（风从下往上吹）直接由螺丝头顶住，没有间隙；
+# 往下压超过约 6 − 3.4 ≈ 2.6 N 时垫圈再被压 0.3，转盘底面就落到托架顶面上，晃动最多 0.3 mm。
+# 就算垫圈蠕变失去预压，转盘也只是靠重力坐在托架顶面上，往上的晃动仍被螺丝头限制在 0.3 mm 以内。
+# 结论：垫圈推力和重量的关系没有问题，不用改。
+
+
+@functools.lru_cache(maxsize=8)
+def _turning_parts(yaw_deg, tilt_deg):
+    """随转盘转的零件 + 蜗杆（装配坐标），按 (yaw, tilt) 缓存；只读，assemble 返回副本"""
+    ym = yaw_matrix(yaw_deg)
+    tm = tilt_matrix(tilt_deg)
+    turning = {
+        "disc": _cached("disc", build_disc),
+        "seat": _cached("seat", build_seat),
+        "seat_screws": place_seat_screws(),
+        "lead_screw": place_lead_screw(tilt_deg),
+        "screw_clip": place_screw_clip(),
+        "nut": place_nut(tilt_deg),
+        "tray": _cached("tray", build_tray).apply_transform(tm),
+        "strut": place_strut(tilt_deg),
+        "pivot_pins": place_pivot_pins(tilt_deg),
+        "board": board_mesh().apply_transform(tm),
+        "hinge_pins": place_hinge_pins(),
+    }
+    for m in turning.values():
+        m.apply_transform(ym)
+    return {
+        "worm": place_worm(yaw_deg),
+        "disc_bolt": place_disc_bolt(yaw_deg),
+        "disc_lock_pin": place_disc_lock_pin(yaw_deg),
+        **turning,
+    }
+
+
+@functools.lru_cache(maxsize=4)
+def _fixed_parts(bar_thickness):
+    """挂在方钢上不动的零件（装配坐标）：挂钩、方钢、顶紧旋钮、蜗杆托架盖子"""
+    hook = _cached("hook", build_hook)
+    _, _, knob = build_clamp_check(bar_thickness)
+    bar = _box(-200, 200, BAR_THICKNESS - bar_thickness, BAR_THICKNESS, -100, 0)
+    return {
+        "hook": hook,
+        "bar": bar,
+        "clamp_knob": knob,
+        "worm_caps": _cached("worm_caps", place_worm_caps),
+    }
+
+
+def assemble(yaw_deg=0.0, tilt_deg=20.0, bar_thickness=BAR_THICKNESS):
+    """整机装配：左右转 yaw_deg、俯仰 tilt_deg、方钢实际厚 bar_thickness，
+    返回 {零件名: Trimesh}（装配坐标，每次调用都是新副本）。
+    nut 是螺母滑块和螺母合在一起；seat_screws、hinge_pins、pivot_pins、worm_caps 各是几件合成一个 mesh。
+    """
+    parts = {
+        **_fixed_parts(float(bar_thickness)),
+        **_turning_parts(float(yaw_deg), float(tilt_deg)),
+    }
+    return {k: m.copy() for k, m in parts.items()}
