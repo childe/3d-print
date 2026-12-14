@@ -114,17 +114,18 @@ CLAMP_PROTRUDE_MAX = 18.0
 WORM_THREAD_HALF = 17.0  # 螺纹段 y = ±17；蜗轮齿顶圆和蜗杆的重叠段只有 ±13
 WORM_JOURNAL_D = 12.0  # 光轴（轴颈）直径，比螺纹根径 13.65 细
 WORM_HANDWHEEL_D = 60.0
-WORM_HANDWHEEL_T = 6.0
+WORM_HANDWHEEL_T = 5.0
 WORM_HANDWHEEL_GROOVES = 24  # 手轮外缘防滑凹槽数
 WORM_HANDWHEEL_GROOVE_R = 1.6
-# 手轮外侧面在装配坐标 y = −16.5（伸进屋里 ≤ 17），内侧面 −10.5 让开挂钩内腿外面（−10）
-WORM_Y_MIN = -(PROTRUDE_MAX - 0.5) - YAW_AXIS_Y  # −126.5（啮合点在装配 y = YAW_AXIS_Y）
-WORM_LENGTH = 155.5  # 整根蜗杆（含手轮）长度，≤ 180
+# 手轮外侧面在装配坐标 y = −15.5：方钢最薄 54 mm 时内侧面在 y = +1，手轮伸进屋里 16.5 ≤ 17。
+# 内侧面 −10.5 让开挂钩内腿外面（−10）
+WORM_Y_MIN = -(PROTRUDE_MAX - 1.5) - YAW_AXIS_Y  # −125.5（啮合点在装配 y = YAW_AXIS_Y）
+WORM_LENGTH = 154.5  # 整根蜗杆（含手轮）长度，≤ 180
 WORM_Y_MAX = WORM_Y_MIN + WORM_LENGTH  # 29：前端轴颈伸过啮合点（装配 y = 139）
 # 三段轴颈（蜗杆局部 y 范围），Task 3 的托架在这里托住蜗杆：
 # 螺纹段后端、螺纹段前端、手轮后面（装配 y = −4～8，挂钩内腿内面 −3 之后）
 WORM_JOURNALS = (
-    (WORM_Y_MIN + 12.5, WORM_Y_MIN + 24.5),
+    (WORM_Y_MIN + WORM_HANDWHEEL_T + 6.5, WORM_Y_MIN + WORM_HANDWHEEL_T + 18.5),
     (-WORM_THREAD_HALF - 12.0, -WORM_THREAD_HALF),
     (WORM_THREAD_HALF, WORM_Y_MAX),
 )
@@ -520,16 +521,17 @@ STOP_CLEAR = 0.4  # 槽与凸块的径向间隙
 # ---- 台阶螺丝：从托架下面往上穿过托架，拧进转盘中心的 M12 内螺纹，随转盘转 ----
 BOLT_SHOULDER_D = 16.0  # 光杆段，就是转盘的转轴
 BOLT_HOLE_D = 16.4  # 托架上的通孔，径向间隙 0.2
-HEAD_GAP = 0.3  # 螺丝头离托架底面
+HEAD_GAP = 0.2  # 螺丝头离托架底面
 BOLT_HEAD_D = 28.0
 BOLT_HEAD_H = 6.0
-BOLT_SHOULDER_LEN = DISC_BOT - (SHELF_BOT - HEAD_GAP)  # 18.6：台阶顶住转盘底面
+BOLT_SHOULDER_LEN = DISC_BOT - (SHELF_BOT - HEAD_GAP)  # 18.5：台阶顶住转盘底面
 BOLT_THREAD_LEN = DISC_TOP - 0.5 - (DISC_BOT - 1)  # 螺纹段，尖端低于转盘顶面 0.5
 BOLT_Z0 = SHELF_BOT - HEAD_GAP - BOLT_HEAD_H  # 螺丝头底面高度
 # 防松：螺丝随转盘转，螺丝头在托架底面上蹭，摩擦力矩随左右换向，会把螺丝慢慢拧松。
 # 拧紧后从转盘顶面往下插一根方销：转盘上一个方孔、螺丝尖端一圈 12 条竖槽，都骑在
 # 螺纹缝 r = LOCK_R 上，方销一半在转盘里、一半在螺丝槽里，螺丝就不能相对转盘转。
 # 12 条槽：拧到台阶贴住后最多倒回 30°（轴向 0.21 mm）就有一条槽对上方孔。
+# 所以转盘最多被掀起 HEAD_GAP + 0.21 ≈ 0.41 mm（< 0.5）。
 # 方销上面被转盘座（Task 4）压住，下面落在槽底。
 LOCK_R = 6.0  # 方销中心离转轴（螺丝外螺纹大径处）
 LOCK_PIN = 2.0  # 方销截面边长
@@ -541,9 +543,9 @@ LOCK_Z0 = LOCK_Z1 - LOCK_LEN
 
 # ---- 弹性垫圈：托架顶面 4 片悬臂，片尖的凸点顶住转盘底面 ----
 # 转盘被垫圈往上推，直到螺丝头贴住托架底面（上移 HEAD_GAP）；这时凸点仍压进 WASHER_PRELOAD。
-# 所以模型里（转盘在名义高度）凸点比转盘底面高 HEAD_GAP + WASHER_PRELOAD = 0.7。
+# 所以模型里（转盘在名义高度）凸点比转盘底面高 HEAD_GAP + WASHER_PRELOAD = 0.6。
 WASHER_PRELOAD = 0.4
-WASHER_PAD_TOP = DISC_BOT + HEAD_GAP + WASHER_PRELOAD  # 13.0
+WASHER_PAD_TOP = DISC_BOT + HEAD_GAP + WASHER_PRELOAD  # 12.9
 # 凸点中心（转盘坐标 x, y）。悬臂沿 +x 伸出，根部在 −x 端：侧放打印（+x 朝上）时悬臂
 # 从根部竖直往上长，自由端在上面，不悬空。+x 一侧两片避开螺丝孔，−x 一侧两片避开限位凸块，
 # 凸点都在转盘底面实心处（离转轴 < 弧形槽内径 20.65，或在弧形槽角度范围外）
@@ -553,8 +555,9 @@ WASHER_ARM_W = 4.0
 WASHER_ARM_T = 1.6  # 悬臂厚，下面留 1.2 的变形空间
 WASHER_POCKET_DEPTH = 2.8
 WASHER_PAD = 2.5  # 凸点边长
-# 悬臂按 0.7 mm 变形估算：应变 3·t·δ/(2L²) ≈ 1.0%（PETG 可反复弯），
-# 每片推力 3EIδ/L³ ≈ 2.6 N（E ≈ 2 GPa），四片约 6～10 N，只用来消轴向晃动
+# 悬臂常态变形 0.4～0.6 mm：应变 3·t·δ/(2L²) ≤ 0.85%（PETG 可反复弯；转盘被压到托架顶面时
+# 最多 0.9、约 1.3%，见整机装配一节），
+# 每片推力 3EIδ/L³ ≈ 2.2 N（E ≈ 2 GPa），四片约 6～9 N，只用来消轴向晃动
 
 # ---- 风载和手力估算（板中心受 10 N 推力，2 倍余量 → 20 N）----
 # 板中心离转向轴水平约 0.18 m，转向力矩 ≤ 20 N × 0.18 m ≈ 3.6 N·m，
@@ -751,8 +754,9 @@ def _cap_y0(i):
 
 def _cap_xz():
     """盖子截面（相对蜗杆轴线的 dx, dz）：罩住轴颈上半边，往 +x 盖过托架顶面，
-    再沿托架 +x 侧面往下，燕尾榫插进槽里。盖子沿 y 滑进去，不靠弹性卡扣，
-    蜗杆被往上推（齿面 45° 一侧的分离力经孔的斜面变成向上的力）时由燕尾榫承受"""
+    再沿托架 +x 侧面往下，燕尾榫插进槽里。盖子沿 y 滑进去，到位后由悬臂卡扣
+    （make_worm_cap 里加的凸棱）锁住不往回滑；蜗杆被往上推（齿面 45° 一侧的分离力经孔的
+    斜面变成向上的力）时由燕尾榫承受，卡扣不受这个力"""
     ox, oz = WORM_AXIS_X, WORM_Z
     top = BORE_R + CAP_WALL
     right = CRADLE_X1 - ox  # 15
@@ -993,7 +997,15 @@ def build_disc():
         c.apply_translation([x, y, SEAT_SCREW_HOLE_Z0])
         seat_holes.append(c)
     return trimesh.boolean.difference(
-        [disc, thread, channel, lock] + seat_holes, engine="manifold"
+        [disc, thread, channel, lock, _seat_drain()] + seat_holes, engine="manifold"
+    )
+
+
+def _seat_drain():
+    """导向墙之间的排水孔（转盘坐标），竖直穿过转盘座底板和转盘"""
+    x, y = SEAT_DRAIN_XY
+    return trimesh.creation.cylinder(
+        radius=DRAIN_R, segment=[[x, y, DISC_BOT - 1], [x, y, SEAT_BASE_TOP + 1]]
     )
 
 
@@ -1173,13 +1185,16 @@ THREAD_Y0 = FRONT_BLOCK_Y1 + 0.5
 THREAD_Y1 = REAR_BLOCK_Y0 - 0.7
 CLIP_T = 2.0
 CLIP_Y0 = REAR_BLOCK_Y1 + THRUST_GAP  # 卡簧（模型位置）贴近后轴承座的面
-GROOVE_R = 3.5  # 卡簧槽底半径
+# 卡簧槽底半径。卡簧受的 −y 推力压在槽的 +y 侧壁上：丝杆竖着打印（+y 朝上）时这面朝下，
+# 是后轴颈和槽底之间一圈宽 REAR_JOURNAL_R − GROOVE_R = 1.15 的悬空小平台（约 28 mm²，
+# 打印时靠周边连着，不用支撑）。槽挖深到 1.15（原来 0.9），卡簧压在更宽的一圈上
+GROOVE_R = 3.25
 GROOVE_Y0 = CLIP_Y0 - 0.1
 GROOVE_Y1 = CLIP_Y0 + CLIP_T + 0.1
 SCREW_Y_MAX = GROOVE_Y1 + 1.5
 CLIP_R_IN = GROOVE_R + 0.1
 CLIP_R_OUT = 8.0
-CLIP_MOUTH = 6.2  # 开口比槽底直径 7 窄：卡上去时两臂各撑开 0.4
+CLIP_MOUTH = 2 * GROOVE_R - 0.8  # 5.7：开口比槽底直径 6.5 窄，卡上去时两臂各撑开 0.4
 
 # ---- 转盘座固定：两颗打印的台阶螺丝，从座顶面往下拧进转盘顶面的 M12 盲孔 ----
 # 台阶（光杆 Ø12）配座上 Ø12.3 的孔：定位、防转（转 1° 就被卡住）；螺丝头压住底板：防掀。
@@ -1191,12 +1206,31 @@ SEAT_SCREW_HEAD_H = 5.0
 SEAT_SCREW_THREAD = 9.0  # 拧进转盘的螺纹长
 SEAT_SCREW_HOLE_DEPTH = 10.0
 SEAT_SCREW_HOLE_Z0 = DISC_TOP - SEAT_SCREW_HOLE_DEPTH  # 盲孔底
+# 光杆比底板短 0.3：光杆端面停在转盘顶面上方 0.3，拧紧时是螺丝头压住底板，
+# 光杆不会先顶到转盘盲孔口的牙顶（内螺纹小径 9.6 < 光杆 Ø12）
+SEAT_SCREW_SHOULDER_L = SEAT_BASE_T - 0.3
+# 螺丝局部（头底面 z = 0）：螺纹杆起点，在光杆端面往里 0.7。
+# 倒装后在转盘坐标 z = DISC_TOP + 1，和光杆改短之前一样（螺纹相对转盘的位置不变）
+_SEAT_ROD_Z0 = SEAT_SCREW_HEAD_H + SEAT_SCREW_SHOULDER_L - 0.7
+# 螺丝头外面（打印时贴平台那面，装好后朝上）一字槽：硬币或一字螺丝刀拧。
+# 头夹在导向墙和耳板之间、耳板底下，手指捏不住，只能从上面用工具
+SEAT_SCREW_SLOT_W = 1.6
+SEAT_SCREW_SLOT_DEPTH = 2.0
+
+# ---- 排水孔：雨水会积在两道导向墙之间（前轴承座和抬高的槽底之间，转盘座底板顶面最低）
+# 和螺母滑块的方槽里。各开一个 Ø3 竖孔：导向墙之间那个穿过转盘座底板和转盘（它们一起转，
+# 孔一直对齐），水滴到挂钩托架顶面上流走；滑块方槽底那个在螺母正下方，水滴到导向槽槽底，
+# 再流进前面那个孔。
+DRAIN_R = 1.5
+SEAT_DRAIN_XY = (0.0, -11.0)  # 转盘坐标；在 y −22.6～0 那段导向墙之间
 
 # ---- 风载估算（板中心 10 N，2 倍余量 → 20 N）----
 # 板中心离铰链轴约 31 + 150 = 181 mm，对铰链的力矩 ≈ 3.6 N·m。撑杆上端离铰链 120 mm，
 # 撑杆和板的夹角在 0° 时约 24°、40° 时约 31°，撑杆力 F ≈ 3.6 / (0.12·sin24°) ≈ 75 N。
 # - 丝杆轴向力 ≤ F·cos24° ≈ 70 N：螺母旋合 16 mm（5 圈），螺纹根部剪切面约 200 mm²，
-#   < 0.5 MPa；轮毂端面（约 90 mm²）、卡簧（约 140 mm²）的压应力都 < 1 MPa。
+#   < 0.5 MPa；+y 推力由轮毂端面（约 90 mm²）承受，< 1 MPa。
+# - −y 推力最弱的一环是卡簧槽的 +y 侧壁（宽 1.15 的一圈，约 28 mm²，打印时是朝下的悬空小平台）：
+#   70 N / 28 mm² ≈ 2.5 MPa；卡簧本身（约 140 mm²）压在后轴承座上 < 1 MPa。
 # - 自锁：螺旋角 5.2°（screw_lead_angle），PETG 摩擦角约 14°，加上 45° 齿面，风推不动丝杆。
 #   手拧：力矩 ≈ 70 × 5.25 × tan(5° + 19°) ≈ 0.16 N·m，手轮边缘约 9 N。
 # - 两根 Ø8 短销各单剪：75 / (2 × 50 mm²) < 1 MPa；盲孔深 4.7，孔壁压应力约 2 MPa。
@@ -1406,7 +1440,13 @@ def build_nut_slider(groove=True):
         -w - 1,
         w + 1,
     )
-    return trimesh.boolean.difference([slider, hole, chamfer] + pins, engine="manifold")
+    # 方槽底排水孔（螺母正下方）
+    drain = trimesh.creation.cylinder(
+        radius=DRAIN_R, segment=[[0, NUT_OFFSET, zb - 1], [0, NUT_OFFSET, zs - wi + 1]]
+    )
+    return trimesh.boolean.difference(
+        [slider, hole, chamfer, drain] + pins, engine="manifold"
+    )
 
 
 def place_nut(tilt_deg=0.0):
@@ -1451,7 +1491,8 @@ def place_screw_clip():
 
 def make_seat_screw():
     """转盘座台阶螺丝：螺丝头（带防滑凹槽）在下，z = 0 起；光杆 Ø12 穿过底板；
-    下端 M12 外螺纹拧进转盘顶面的盲孔。螺丝头贴平台竖着打印"""
+    下端 M12 外螺纹拧进转盘顶面的盲孔。螺丝头贴平台竖着打印。
+    头底面（z = 0，装好后朝上）开一条沿 x 的一字槽，槽顶是 1.6 宽的架桥，不用支撑"""
     head = trimesh.creation.cylinder(
         radius=SEAT_SCREW_HEAD_D / 2,
         segment=[[0, 0, 0], [0, 0, SEAT_SCREW_HEAD_H]],
@@ -1471,12 +1512,15 @@ def make_seat_screw():
             ]
         )
         grips.append(g)
-    head = trimesh.boolean.difference([head] + grips, engine="manifold")
+    r = SEAT_SCREW_HEAD_D / 2 + 1
+    w = SEAT_SCREW_SLOT_W / 2
+    slot = _box(-r, r, -w, w, -1, SEAT_SCREW_SLOT_DEPTH)
+    head = trimesh.boolean.difference([head, slot] + grips, engine="manifold")
     shoulder = trimesh.creation.cylinder(
         radius=SEAT_SCREW_HOLE_R - 0.15,
         segment=[
             [0, 0, SEAT_SCREW_HEAD_H - 0.5],
-            [0, 0, SEAT_SCREW_HEAD_H + SEAT_BASE_T],
+            [0, 0, SEAT_SCREW_HEAD_H + SEAT_SCREW_SHOULDER_L],
         ],
         sections=96,
     )
@@ -1485,27 +1529,30 @@ def make_seat_screw():
     return trimesh.boolean.union([head, shoulder, rod], engine="manifold")
 
 
-_SEAT_ROD_Z0 = (
-    SEAT_SCREW_HEAD_H + SEAT_BASE_T - 1
-)  # 螺丝局部：螺纹杆起点（伸进光杆 1 mm）
-
-
-def place_seat_screws():
-    """两颗台阶螺丝倒过来拧在转盘上（转盘坐标）：螺丝头压在底板顶面，螺纹相位与盲孔一致。
+def seat_screw_matrices():
+    """两颗台阶螺丝各自的 螺丝局部 → 转盘坐标 变换：倒过来拧在转盘上，螺丝头压在底板顶面，
+    螺纹相位与盲孔一致。
 
     螺丝倒装后螺纹走向反过来：v2 牙型关于牙底平台中点对称，f(−u) = f(u + THREAD_FLAT)，
     所以相位取负再补一个平台宽（同 v2 的 _yaw_knob_local）。"""
     head_top = SEAT_BASE_TOP + SEAT_SCREW_HEAD_H
     rod_start = head_top - _SEAT_ROD_Z0  # 螺纹杆起点倒装后的绝对高度
     turns = THREAD_FLAT - (rod_start - SEAT_SCREW_HOLE_Z0) / THREAD_PITCH
-    screws = []
+    flip = trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0])
+    spin = trimesh.transformations.rotation_matrix(2 * np.pi * turns, [0, 0, 1])
+    mats = []
     for x, y in SEAT_SCREW_XY:
+        move = trimesh.transformations.translation_matrix([x, y, head_top])
+        mats.append(move @ flip @ spin)
+    return mats
+
+
+def place_seat_screws():
+    """两颗台阶螺丝拧在转盘上（转盘坐标），合成一个 mesh"""
+    screws = []
+    for m in seat_screw_matrices():
         s = make_seat_screw()
-        s.apply_transform(
-            trimesh.transformations.rotation_matrix(2 * np.pi * turns, [0, 0, 1])
-        )
-        s.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
-        s.apply_translation([x, y, head_top])
+        s.apply_transform(m)
         screws.append(s)
     return trimesh.util.concatenate(screws)
 
@@ -1624,7 +1671,7 @@ def build_seat():
         0,
         360,
     )
-    cuts = [under]
+    cuts = [under, _seat_drain()]
     cuts.append(
         _extrude_xz(
             _teardrop_up(0, SCREW_Z, FRONT_BORE_R),
@@ -1991,11 +2038,13 @@ def print_orient_pivot_pin(pin):
 #   台阶螺丝 ≈ 10 g、铰链销 ≈ 7 g、座螺丝 ≈ 5 g、短销 / 卡簧 / 方销 ≈ 2 g，合计约 330 g；
 #   KT 板 300 × 300 × 5 按 0.03 g/cm³ ≈ 14 g，铝箔约 4 g。总计约 350 g ≈ 3.4 N
 #   （常用 15～40% 填充时实际更轻，约 2～2.5 N）。
-# 垫圈推力：压进 0.4（螺丝头贴住托架底面后）时约 6 N，压进 0.7 时约 10 N，都大于 3.4 N。
+# 垫圈推力：压进 0.4（螺丝头贴住托架底面后）时约 6 N，压进 0.6 时约 9 N，都大于 3.4 N。
 # 所以转盘不是靠重力坐在托架上：垫圈把整个转动部分往上顶，直到台阶螺丝头贴住托架底面，
-# 转盘底面离托架顶面 HEAD_GAP = 0.3。往上掀（风从下往上吹）直接由螺丝头顶住，没有间隙；
-# 往下压超过约 6 − 3.4 ≈ 2.6 N 时垫圈再被压 0.3，转盘底面就落到托架顶面上，晃动最多 0.3 mm。
-# 就算垫圈蠕变失去预压，转盘也只是靠重力坐在托架顶面上，往上的晃动仍被螺丝头限制在 0.3 mm 以内。
+# 转盘底面离托架顶面 DISC_GAP + HEAD_GAP = 0.5。往上掀（风从下往上吹）直接由螺丝头顶住，没有间隙；
+# 往下压超过约 6 − 3.4 ≈ 2.6 N 时垫圈再被压 0.5，转盘底面就落到托架顶面上，上下晃动最多 0.5 mm
+# （这时悬臂变形 0.9，应变约 1.3%，仍在槽底 1.2 的变形空间内）。
+# 就算垫圈蠕变失去预压，转盘也只是靠重力坐在托架顶面上，往上的晃动仍被螺丝头限制在 0.5 mm 以内
+# （防松方销对槽时倒回的 0.21 mm 另算）。
 # 结论：垫圈推力和重量的关系没有问题，不用改。
 
 

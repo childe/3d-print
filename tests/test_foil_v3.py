@@ -139,6 +139,7 @@ from printcheck import (
 
 from foil_reflector_bracket_v3 import (  # noqa: E402
     CLAMP_PROTRUDE_MAX,
+    HEAD_GAP,
     make_disc_lock_pin,
     place_disc_lock_pin,
     WORM_INSERT_DIR,
@@ -193,9 +194,10 @@ def test_hook_fits_bar_and_wheel_stays_inside(t):
     assert clash_volume(hook, bar) < 1e-3
     assert clash_volume(hook, screw) < 1e-3  # 顶紧螺丝螺纹相位对齐后不干涉
     assert screw.bounds[1][1] == pytest.approx(55 - t, abs=0.05)  # 螺丝尖贴住方钢
+    # 伸进屋里按实际方钢内侧面（y = 55 − t）量：方钢最薄 54 mm 时内侧面在 y = +1
     worm = make_worm().apply_transform(worm_local_to_assembly())
-    assert worm.bounds[0][1] >= -PROTRUDE_MAX
-    assert build_hook().bounds[0][1] >= -PROTRUDE_MAX
+    assert worm.bounds[0][1] >= (55 - t) - PROTRUDE_MAX
+    assert hook.bounds[0][1] >= (55 - t) - PROTRUDE_MAX
 
 
 @pytest.mark.parametrize("t", [54, 55, 57])
@@ -245,9 +247,10 @@ def test_end_held_strip_check_flags_old_washer_arm():
 def test_disc_retained(hook_full):
     bolt = place_disc_bolt()  # 螺丝随转盘，装配坐标
     assert clash_volume(bolt, hook_full) < 1e-3  # 螺丝头离托架底面有间隙
-    assert clash_volume(bolt.copy().apply_translation([0, 0, 0.2]), hook_full) < 1e-3
-    # 往上掀 0.5 mm 时螺丝头已经顶住托架底面
-    assert clash_volume(bolt.copy().apply_translation([0, 0, 0.5]), hook_full) > 0.1
+    assert HEAD_GAP == pytest.approx(0.2)
+    assert clash_volume(bolt.copy().apply_translation([0, 0, 0.15]), hook_full) < 1e-3
+    # 往上掀 0.4 mm 时螺丝头已经顶住托架底面；加上防松对槽最多倒回 0.21，总共 < 0.5
+    assert clash_volume(bolt.copy().apply_translation([0, 0, 0.4]), hook_full) > 0.1
 
 
 @pytest.mark.parametrize("yaw", [-50, 0, 37])
@@ -282,7 +285,7 @@ def test_disc_lock_pin_printable_lying():
 
 
 def test_washer_fingers_preload_disc(disc):
-    """托架顶面的 3 片悬臂垫圈伸进装好的转盘底面一点点：有预压，但不多"""
+    """托架顶面的 4 片悬臂垫圈伸进装好的转盘底面一点点：有预压，但不多"""
     v = clash_volume(build_hook(), disc_at(disc, 0))
     assert 0 < v < 20
 
@@ -310,7 +313,7 @@ def test_worm_thrust_taken_by_cradle_faces(hook_full):
 
 
 def test_worm_installs_along_cradle_opening(hook_full):
-    """托架开口朝斜上方（−x、+z 方向）：蜗杆沿这个方向放进去，一路不碰挂钩"""
+    """托架开口朝上：蜗杆沿 WORM_INSERT_DIR 竖直往下放进去，一路不碰挂钩"""
     worm = place_worm(0)
     d = np.asarray(WORM_INSERT_DIR, float)
     for s in (1, 3, 8, 20):
@@ -434,6 +437,11 @@ from foil_reflector_bracket_v3 import (  # noqa: E402
     place_seat_screws,
     print_orient_lead_screw,
     print_orient_nut_insert,
+    seat_screw_matrices,
+    SEAT_BASE_TOP,
+    SEAT_SCREW_HOLE_R,
+    SEAT_SCREW_SHOULDER_L,
+    SEAT_SCREW_SLOT_DEPTH,
 )
 
 
@@ -521,10 +529,77 @@ def test_seat_screws_fit_and_hold_seat(seat, disc):
     assert len(screws.split(only_watertight=False)) == 2
     assert clash_volume(screws, disc) < 1e-3  # 螺纹相位对齐
     assert clash_volume(screws, seat) < 1e-3
-    # 往上掀 0.3 mm 就被螺丝头压住；转 1° 就被台阶卡住
-    assert clash_volume(seat.copy().apply_translation([0, 0, 0.3]), screws) > 0.1
+    # 光杆端面停在转盘顶面上方 ≥ 0.25：拧紧时螺丝头先压住底板，光杆不会先顶到转盘
+    shoulder_end = SEAT_BASE_TOP - SEAT_SCREW_SHOULDER_L
+    assert shoulder_end - DISC_TOP >= 0.25
+    full = np.pi * (SEAT_SCREW_HOLE_R - 0.15) ** 2  # 光杆截面
+    for z, expect_shoulder in ((DISC_TOP + 0.15, False), (shoulder_end + 0.2, True)):
+        sec = screws.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+        area = sec.to_2D(to_2D=np.eye(4))[0].area / 2  # 两颗螺丝
+        if expect_shoulder:
+            assert area == pytest.approx(full, rel=0.02)
+        else:
+            assert area < 0.9 * full  # 只有螺纹（螺旋截面），不是光杆
+    # 螺丝头压住底板：头底面就在底板顶面，往上掀 0.1 mm 就压到螺丝头；转 1° 就被台阶卡住
+    for sc in screws.split(only_watertight=False):
+        head = sc.section(
+            plane_origin=[0, 0, SEAT_BASE_TOP + 0.1], plane_normal=[0, 0, 1]
+        )
+        assert head.to_2D(to_2D=np.eye(4))[0].area > 80  # 头截面（光杆只有 113 / 2 颗）
+    assert clash_volume(seat.copy().apply_translation([0, 0, 0.1]), screws) > 0.1
     for a in (-1, 1):
         assert clash_volume(seat.copy().apply_transform(rot_z(a)), screws) > 0.1
+
+
+@pytest.mark.parametrize("blade_deg", [0, 45, 90, 135])
+def test_seat_screw_slot_reachable_by_blade(seat, blade_deg):
+    """螺丝头夹在导向墙和耳板之间，手指捏不住：从上面插一字螺丝刀（刃厚 1.5、宽 10，
+    刀杆一起算到头顶上方 30 mm）。刀刃对准一字槽插到槽底，不碰螺丝本身；
+    刀刃转到任意方向、从上往下插的一路也都不碰转盘座和耳板"""
+    others = trimesh.util.concatenate([seat, place_seat_screws()])
+    for m in seat_screw_matrices():
+        # 螺丝局部：一字槽沿 x，槽底 z = SEAT_SCREW_SLOT_DEPTH，头外面 z = 0（倒装后朝上）
+        blade = trimesh.creation.box(
+            bounds=[[-5, -0.75, -30], [5, 0.75, SEAT_SCREW_SLOT_DEPTH - 0.01]]
+        )
+        one = make_seat_screw()
+        assert clash_volume(blade, one) < 1e-3  # 刀刃在槽里
+        turned = blade.copy().apply_transform(rot_z(blade_deg))
+        for dz in (0.0, -5.0, -15.0):  # 局部 −z = 转盘坐标往上
+            b = turned.copy().apply_translation([0, 0, dz]).apply_transform(m)
+            assert clash_volume(b, seat) < 1e-3
+            if blade_deg == 0:
+                assert clash_volume(b, others) < 1e-3
+
+
+def test_rain_drains(seat, disc):
+    """导向墙之间（前轴承座到抬高的槽底那段）和滑块方槽底各有 Ø3 竖直排水孔：
+    Ø2.5 的探针竖着穿过去不碰零件；排水孔在积水那段的范围里"""
+    from foil_reflector_bracket_v3 import (
+        DRAIN_R,
+        FRONT_BLOCK_Y1,
+        GUIDE_X0,
+        NUT_OFFSET,
+        SEAT_DRAIN_XY,
+    )
+
+    x, y = SEAT_DRAIN_XY
+    assert abs(x) + DRAIN_R < GUIDE_X0 and FRONT_BLOCK_Y1 < y - DRAIN_R
+    assert y + DRAIN_R < 0
+    probe = trimesh.creation.cylinder(radius=1.25, segment=[[x, y, 0], [x, y, 60]])
+    assert clash_volume(probe, seat) < 1e-3
+    assert clash_volume(probe, disc) < 1e-3
+    wide = trimesh.creation.cylinder(radius=2.5, segment=[[x, y, 0], [x, y, 60]])
+    assert clash_volume(wide, seat) > 1  # 孔周围是实心底板（孔真的穿过了积水的底面）
+    slider = build_nut_slider()
+    probe = trimesh.creation.cylinder(
+        radius=1.25, segment=[[0, NUT_OFFSET, -30], [0, NUT_OFFSET, 30]]
+    )
+    assert clash_volume(probe, slider) < 1e-3
+    wide = trimesh.creation.cylinder(
+        radius=2.5, segment=[[0, NUT_OFFSET, -30], [0, NUT_OFFSET, 30]]
+    )
+    assert clash_volume(wide, slider) > 1
 
 
 def test_hinge_pins_thread_into_lugs(seat):
@@ -615,7 +690,7 @@ def _shallow_down_area(m, max_deg=45):
 
 def test_lead_screw_printable_upright():
     """丝杆竖着打印（手轮贴平台）：螺纹朝下的齿面不比 45° 更平；
-    只有后轴颈卡簧槽的槽顶是 1 mm 宽的一圈小平台"""
+    只有后轴颈卡簧槽的槽顶是 1.15 宽的一圈小平台（实测约 27.6 mm²）"""
     m = print_orient_lead_screw(make_lead_screw())
     _check_print(m, min_bed=500)
     assert _shallow_down_area(m) < 30
@@ -641,7 +716,8 @@ def test_nut_slider_printable_upright():
 
 def test_small_parts_printable():
     _check_print(make_screw_clip(), min_bed=50)
-    _check_print(make_seat_screw(), min_bed=100)
+    # 座螺丝头贴平台那面开了一字槽（贯通，硬币也能用），贴床面积约 89 mm²，零件只高约 19 mm
+    _check_print(make_seat_screw(), min_bed=80)
 
 
 # ===================== Task 5：板托撑杆一体件 =====================
@@ -879,7 +955,7 @@ PARTS = {
 # 真正的配合对 → 允许的干涉体积上限（mm³）。配合对也要检查，只是上限按配合方式定：
 # 螺纹、销孔、卡扣按设计都留了间隙，实测 ≈ 0，给 2 兜住网格误差；
 # 蜗杆和蜗轮啮合仍按 0.5（place_worm(yaw) 已带啮合相位）；
-# 挂钩和转盘之间是弹性垫圈的预压（实测约 17.5），上限 20，另外用不带垫圈的挂钩按 0.5 查。
+# 挂钩和转盘之间是弹性垫圈的预压（实测约 15），上限 20，另外用不带垫圈的挂钩按 0.5 查。
 MATING = {
     frozenset(("lead_screw", "nut")): 2.0,  # 梯形螺纹
     frozenset(("disc_bolt", "disc")): 2.0,  # M12 螺纹
@@ -1005,7 +1081,8 @@ def test_print_parts_fit_and_solid(printed):
 
 def test_print_parts_no_floating(printed):
     for name, m in printed.items():
-        # 丝杆后轴颈卡簧槽的槽顶是 1 mm 宽的一圈小平台（约 22 mm²），Task 4 已按 < 30 验收
+        # 丝杆后轴颈卡簧槽的槽顶是 1.15 宽的一圈小平台（实测约 27.6 mm²，靠周边连着，
+        # 不用支撑），按 < 30 验收（控制方裁定 19）
         limit = 30.0 if name == "lead_screw" else 1.0
         assert floating_floor_area(m) < limit, name
         assert floating_islands(m) == [], name
