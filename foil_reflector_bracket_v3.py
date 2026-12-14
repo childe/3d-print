@@ -31,9 +31,17 @@ WORM_MODULE = 1.5
 WORM_PITCH_D = 16.0
 WHEEL_PITCH_R = WHEEL_TEETH * WORM_MODULE / 2  # 45
 WORM_AXIS_X = WHEEL_PITCH_R + WORM_PITCH_D / 2  # 53
-WORM_PRESSURE_ANGLE = 20.0  # 齿条（蜗杆轴向截面）齿形角，梯形
+# 蜗杆轴向截面是不对称梯形齿条。蜗杆竖着打印（手轮贴平台）时 −y 一侧的齿面朝下，
+# 取 45°（离水平面 45°，不用支撑）；+y 一侧朝上，保持 20° 压力角。
+WORM_FLANK_UP = 20.0  # +y 侧齿面的齿形角（打印时朝上）
+WORM_FLANK_DOWN = 45.0  # −y 侧齿面的齿形角（打印时朝下，≥ 45°）
 WORM_BACKLASH = 0.25  # 每侧齿面的侧隙（沿节线量），全部让在蜗轮齿上
-WORM_TIP_CLEARANCE = 0.25 * WORM_MODULE  # 顶隙：齿顶高 1 m、齿根高 1.25 m
+WORM_TIP_CLEARANCE = 0.25 * WORM_MODULE  # 顶隙 0.375
+# 齿高截短：45° 齿面让齿很快变尖。工作齿高 1.9（≥ 0.8 m = 1.2），
+# 蜗轮齿顶宽按 WHEEL_TIP_W 名义值留够（0.4 喷嘴，打印件要求 ≥ 1.0）。
+WORM_ADDENDUM = 1.1  # 蜗杆齿顶高（节圆 r = 8 以上）
+WHEEL_ADDENDUM = 0.8  # 蜗轮齿顶高（节圆 R = 45 以上）
+WHEEL_TIP_W = 1.2  # 蜗轮齿顶宽名义值（齿条近似），展成后实测见测试
 WHEEL_FACE = 8.0  # 蜗轮齿宽，中面在转盘坐标 z = 0
 WHEEL_RIM_R_IN = 36.0  # 蜗轮齿圈内半径（Task 3 和转盘合体）
 
@@ -50,8 +58,8 @@ STRUT_LEN = 140.0
 PROTRUDE_MAX = 17.0  # 伸进屋里不超过方钢内侧面 17 mm
 
 # ---- 蜗杆零件（蜗杆局部坐标：轴为 +y，啮合段中心 y = 0，手轮在 −y 端）----
-WORM_THREAD_HALF = 17.0  # 螺纹段 y = ±17；蜗轮齿顶圆和蜗杆的重叠段只有 ±16.4
-WORM_JOURNAL_D = 12.0  # 光轴（轴颈）直径，比螺纹根径 12.25 略细
+WORM_THREAD_HALF = 17.0  # 螺纹段 y = ±17；蜗轮齿顶圆和蜗杆的重叠段只有 ±13
+WORM_JOURNAL_D = 12.0  # 光轴（轴颈）直径，比螺纹根径 13.65 细
 WORM_HANDWHEEL_D = 60.0
 WORM_HANDWHEEL_T = 6.0
 WORM_HANDWHEEL_GROOVES = 24  # 手轮外缘防滑凹槽数
@@ -105,7 +113,23 @@ def tilt_turns(tilt_deg):
 
 def worm_outer_r():
     """蜗杆螺纹外半径（齿顶）"""
-    return WORM_PITCH_D / 2 + WORM_MODULE
+    return WORM_PITCH_D / 2 + WORM_ADDENDUM
+
+
+def wheel_tip_r():
+    """蜗轮齿顶圆半径（截短后）"""
+    return WHEEL_PITCH_R + WHEEL_ADDENDUM
+
+
+def _flank_tans():
+    return np.tan(np.radians(WORM_FLANK_UP)), np.tan(np.radians(WORM_FLANK_DOWN))
+
+
+def _worm_thread_thickness():
+    """蜗杆螺纹在节圆处的轴向厚度：齿距减去蜗轮齿厚和两侧侧隙"""
+    tan_up, tan_down = _flank_tans()
+    wheel_s = WHEEL_TIP_W + WHEEL_ADDENDUM * (tan_up + tan_down)
+    return _worm_pitch() - 2 * WORM_BACKLASH - wheel_s
 
 
 def _worm_pitch():
@@ -113,56 +137,130 @@ def _worm_pitch():
     return np.pi * WORM_MODULE
 
 
-def _worm_radius(d, flank_extra=0.0, tip_extra=0.0):
-    """蜗杆轴向截面（梯形齿条）：离螺纹中线轴向 d 处的半径。
+def _worm_ridge(d, flank_extra=0.0, tip_extra=0.0):
+    """单条螺纹的轴向截面：离螺纹中线轴向 d（带符号，+y 为正）处的半径。
 
-    节圆处螺纹厚 = 齿距/2；flank_extra 把每侧齿面往外推（展成蜗轮时留侧隙），
-    tip_extra 把齿顶往外加高（展成蜗轮时留顶隙）。
+    +y 一侧是 WORM_FLANK_UP 齿面，−y 一侧是 WORM_FLANK_DOWN 齿面；齿很薄时齿顶平台
+    整个偏到 +y 一侧，中线 d = 0 只是节线上的厚度中点。
+    flank_extra 把每侧齿面往外推（展成蜗轮时留侧隙），tip_extra 加高齿顶（留顶隙）。
     """
+    tan_up, tan_down = _flank_tans()
+    d = np.asarray(d, float)
+    half = _worm_thread_thickness() / 2 + flank_extra
+    # 两侧齿面在节线上分别过 d = −half、+half，取两条直线的下包络
+    r = WORM_PITCH_D / 2 + np.minimum((half + d) / tan_down, (half - d) / tan_up)
+    return np.clip(r, _worm_root_r(), worm_outer_r() + tip_extra)
+
+
+def _worm_root_r():
+    """蜗杆根圆半径：蜗轮齿顶再留顶隙"""
+    return WORM_PITCH_D / 2 - WHEEL_ADDENDUM - WORM_TIP_CLEARANCE
+
+
+def _worm_radius(d):
+    """周期齿条（单头蜗杆轴向截面）：取相邻三条螺纹的最大值"""
     p = _worm_pitch()
-    d = np.abs(np.mod(np.asarray(d, float) + p / 2, p) - p / 2)
-    tan_a = np.tan(np.radians(WORM_PRESSURE_ANGLE))
-    r = WORM_PITCH_D / 2 + (p / 4 + flank_extra - d) / tan_a
-    r_root = WORM_PITCH_D / 2 - 1.25 * WORM_MODULE
-    return np.clip(r, r_root, worm_outer_r() + tip_extra)
+    d = np.mod(np.asarray(d, float) + p / 2, p) - p / 2
+    return np.maximum.reduce([_worm_ridge(d + k * p) for k in (-1, 0, 1)])
+
+
+def _worm_profile_breaks():
+    """齿条一个齿距内的四个拐点（离螺纹中线的轴向距离）：齿根、齿顶各两个"""
+    tan_up, tan_down = _flank_tans()
+    half = _worm_thread_thickness() / 2
+    tip = worm_outer_r() - WORM_PITCH_D / 2
+    root = WORM_PITCH_D / 2 - _worm_root_r()
+    return np.array(
+        [
+            -(half + root * tan_down),
+            -half + tip * tan_down,
+            half - tip * tan_up,
+            half + root * tan_up,
+        ]
+    )
 
 
 def _worm_thread(length, chamfer_r, z_ref):
-    """沿 +z 的单头右旋蜗杆螺纹段，底面 z = 0。
+    """沿 +z 的单头右旋蜗杆螺纹段，底面 z = 0。螺纹中线在 θ = 0 时过 z = z_ref。
 
-    v2 的 _threaded_cylinder 是 60° 牙型（齿形角约 26° 且平台比例固定），不是蜗杆的
-    20° 梯形齿条齿形，所以这里按同样的网格做法换成 _worm_radius。
-    底端做 45° 倒角缩到 chamfer_r（竖着打印时朝下，不能有悬空平台）。
-    螺纹中线在 θ = 0 时过 z = z_ref。
+    v2 的 _threaded_cylinder 是对称 60° 牙型（齿形角约 26° 且平台比例固定），不是蜗杆的
+    不对称梯形齿条齿形；它的 (θ, z) 网格还会把齿形拐角切成比 45° 更平的小斜面。
+    这里网格沿螺旋线排：顶点 (θ, u) 在 z = u + p·θ/2π，同一行 u 半径不变，
+    行距里插入齿形拐点，齿面都是平整的螺旋面，朝下齿面处处正好 WORM_FLANK_DOWN。
+    先造一段两端多出的螺旋管，再和底端倒角锥台（离水平面 50°）、顶面求交截齐。
     """
     p = _worm_pitch()
-    n_theta = 96
-    n_z = max(int(np.ceil(length / (p / 24))), 2)
+    n_theta = 192
+    # 一个齿距内的行：均匀 48 行，再插入 4 个拐点（换算成 u 的相位）
+    breaks = np.mod(_worm_profile_breaks() + z_ref, p)
+    q = np.linspace(0, p, 48, endpoint=False)
+    # 去掉离拐点太近的均匀行，免得出现极窄的扭曲四边形
+    near = np.abs((q[:, None] - breaks[None, :] + p / 2) % p - p / 2).min(axis=1)
+    q = np.sort(np.concatenate([q[near > p / 96], breaks]))
+    n_per = len(q)
+    periods = int(np.ceil(length / p)) + 4
+    u = (np.arange(periods)[:, None] * p + q[None, :]).ravel() - 2 * p
+    n_rows = len(u)
     theta = np.linspace(0, 2 * np.pi, n_theta, endpoint=False)
-    z = np.linspace(0, length, n_z + 1)
-    tt, zz = np.meshgrid(theta, z)
-    rr = _worm_radius(zz - z_ref - p * tt / (2 * np.pi))
-    rr = np.minimum(rr, chamfer_r + zz)
+    tt, uu = np.meshgrid(theta, u)  # 行 = u，列 = θ
+    rr = _worm_radius(uu - z_ref)
+    zz = uu + p * tt / (2 * np.pi)
     verts = np.column_stack(
         [(rr * np.cos(tt)).ravel(), (rr * np.sin(tt)).ravel(), zz.ravel()]
     )
-    i, j = np.meshgrid(np.arange(n_z), np.arange(n_theta), indexing="ij")
-    a = (i * n_theta + j).ravel()
-    b = (i * n_theta + (j + 1) % n_theta).ravel()
-    c, d = a + n_theta, b + n_theta
-    faces = [np.column_stack([a, b, d]), np.column_stack([a, d, c])]
-    # 上下封口：中心点扇形
-    bottom, top = len(verts), len(verts) + 1
-    verts = np.vstack([verts, [0, 0, 0], [0, 0, length]])
-    k = np.arange(n_theta)
-    k1 = (k + 1) % n_theta
-    faces.append(np.column_stack([np.full(n_theta, bottom), k1, k]))
-    faces.append(
-        np.column_stack([np.full(n_theta, top), n_z * n_theta + k, n_z * n_theta + k1])
+
+    def vid(k, j):
+        return k * n_theta + j
+
+    k, j = np.meshgrid(np.arange(n_rows - 1), np.arange(n_theta - 1), indexing="ij")
+    k, j = k.ravel(), j.ravel()
+    quads = [
+        np.column_stack([vid(k, j), vid(k, j + 1), vid(k + 1, j + 1), vid(k + 1, j)])
+    ]
+    # 接缝：θ = 2π 的第 k 行就是 θ = 0 的第 k + n_per 行
+    k = np.arange(n_rows - n_per - 1)
+    jl = n_theta - 1
+    quads.append(
+        np.column_stack(
+            [vid(k, jl), vid(k + n_per, 0), vid(k + n_per + 1, 0), vid(k + 1, jl)]
+        )
     )
-    mesh = trimesh.Trimesh(verts, np.vstack(faces), process=True)
-    mesh.fix_normals()
-    return mesh
+    quads = np.vstack(quads)
+    faces = np.vstack([quads[:, [0, 1, 2]], quads[:, [0, 2, 3]]])
+    # 两端的开口各是一圈螺旋形的边界，扇形封到轴上一点。
+    # 四边形顶点顺序（θ 增、u 增）使法向朝外；扇形三角形沿边界边反向走，保持一致
+    directed = faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    und = np.sort(directed, axis=1)
+    _, inv, counts = np.unique(und, axis=0, return_inverse=True, return_counts=True)
+    open_edges = directed[counts[inv.ravel()] == 1]  # 管子面里的方向
+    nxt = {int(b): int(a) for a, b in open_edges}  # 反向走：b → a
+    verts = list(verts)
+    fans = []
+    while nxt:
+        start = next(iter(nxt))
+        cycle = [start]
+        while nxt[cycle[-1]] != start:
+            cycle.append(nxt.pop(cycle[-1]))
+        nxt.pop(cycle[-1])
+        c = len(verts)
+        verts.append([0.0, 0.0, float(np.mean([verts[i][2] for i in cycle]))])
+        fans += [[c, a, b] for a, b in zip(cycle, cycle[1:] + cycle[:1])]
+    tube = trimesh.Trimesh(np.array(verts), np.vstack([faces, fans]), process=False)
+    tube_m = manifold3d.Manifold(
+        manifold3d.Mesh(
+            vert_properties=np.asarray(tube.vertices, np.float32),
+            tri_verts=np.asarray(tube.faces, np.uint32),
+        )
+    )
+    # 底端倒角：底小顶大的锥台；顶端平切
+    r_big = worm_outer_r() + 1.0
+    cone_h = (r_big - chamfer_r) * np.tan(np.radians(50))
+    keep = manifold3d.Manifold.cylinder(cone_h, chamfer_r, r_big, 192) + (
+        manifold3d.Manifold.cylinder(length - cone_h, r_big, r_big, 192).translate(
+            (0, 0, cone_h)
+        )
+    )
+    return _manifold_to_trimesh(tube_m ^ keep)
 
 
 def _wheel_gap():
@@ -170,13 +268,17 @@ def _wheel_gap():
 
     蜗轮转 φ 时齿条沿 +y 移 R·φ；换到蜗轮坐标就是齿条平移后再转 −φ。
     """
-    p = _worm_pitch()
-    ys = np.linspace(-p / 2, p / 2, 121)
-    xs = WORM_AXIS_X - _worm_radius(
+    # 单条螺纹，只取根圆以上的梯形（再加背面），形状是凸的，相邻位置可以直接取凸包；
+    # 根圆以内（x ≥ 53 − 根圆半径）在蜗轮齿顶圆之外，不切蜗轮
+    tan_up, tan_down = _flank_tans()
+    half = _worm_thread_thickness() / 2 + WORM_BACKLASH
+    depth = WORM_PITCH_D / 2 - _worm_root_r()
+    ys = np.linspace(-(half + depth * tan_down), half + depth * tan_up, 241)
+    xs = WORM_AXIS_X - _worm_ridge(
         ys, flank_extra=WORM_BACKLASH, tip_extra=WORM_TIP_CLEARANCE
     )
     ridge = Polygon(
-        list(zip(xs, ys)) + [(WORM_AXIS_X + 5, p / 2), (WORM_AXIS_X + 5, -p / 2)]
+        list(zip(xs, ys)) + [(WORM_AXIS_X + 5, ys[-1]), (WORM_AXIS_X + 5, ys[0])]
     )
     shapes = []
     for phi in np.radians(np.arange(-28.0, 28.0 + 1e-9, 0.25)):
@@ -188,7 +290,7 @@ def _wheel_gap():
 
 def _wheel_section():
     """蜗轮齿宽中面的截面（shapely，转盘坐标 xy）"""
-    tip_r = WHEEL_PITCH_R + WORM_MODULE
+    tip_r = wheel_tip_r()
     blank = (
         Point(0, 0)
         .buffer(tip_r, quad_segs=180)
@@ -202,6 +304,19 @@ def _wheel_section():
     return orient(blank.difference(unary_union(gaps)).simplify(0.005), 1.0)
 
 
+def wheel_tooth_tip_width():
+    """蜗轮中面截面上最窄的齿顶宽（mm）：齿顶圆内 0.02 mm 一圈细环里每个齿的面积 / 0.02"""
+    band = 0.02
+    tip = wheel_tip_r()
+    ring = (
+        Point(0, 0)
+        .buffer(tip + 1, quad_segs=360)
+        .difference(Point(0, 0).buffer(tip - band, quad_segs=360))
+    )
+    tips = _wheel_section().intersection(ring)
+    return min(t.area for t in tips.geoms) / band
+
+
 def _wheel_twist_deg():
     """斜齿扭转角：节圆上齿面走过 WHEEL_FACE·tanλ，换算成蜗轮转角（度）"""
     tan_l = np.tan(np.radians(worm_lead_angle()))
@@ -209,9 +324,12 @@ def _wheel_twist_deg():
 
 
 def _manifold_to_trimesh(m):
-    mesh = m.to_mesh()
+    # 不让 trimesh 再合并近邻顶点：manifold 输出本身已闭合，合并反而会弄破细小三角形
+    mesh = m.to_mesh64()
     return trimesh.Trimesh(
-        np.asarray(mesh.vert_properties)[:, :3], np.asarray(mesh.tri_verts)
+        np.asarray(mesh.vert_properties)[:, :3],
+        np.asarray(mesh.tri_verts),
+        process=False,
     )
 
 
