@@ -50,3 +50,39 @@ def floating_islands(m, layer=0.2):
             ]
         prev = unary_union(polys)
     return found
+
+
+def end_held_strips(m, min_len=5.0, max_ratio=0.25):
+    """找“只靠一端托着”的朝下水平窄条（悬臂片的下表面）。
+
+    floating_floor_area 跳过窄于 MAX_CANTILEVER 的长条，因为从墙上直接悬挑的唇沿长边连着墙；
+    但沿 y 伸出、两侧悬空、只有根部连着墙的悬臂片，下表面也是窄条，打印时会下垂。
+    判据：窄条边界上，相邻面往下延伸（下面有材料托着）的边总长 < max_ratio × 窄条长度。
+    返回 [(打印 z, 长度, 被托住的边长)]
+    """
+    n = m.face_normals
+    down = np.where((n[:, 2] < -0.999) & (m.triangles[:, :, 2].min(axis=1) > 0.5))[0]
+    if len(down) == 0:
+        return []
+    keep = set(down)
+    adj = m.face_adjacency
+    edges = [e for e in adj if e[0] in keep and e[1] in keep]
+    groups = trimesh.graph.connected_components(edges, nodes=down, min_len=1)
+    found = []
+    for g in groups:
+        g = set(int(f) for f in g)
+        pts = m.triangles[list(g)].reshape(-1, 3)
+        ext = np.ptp(pts[:, :2], axis=0)
+        if ext.min() > MAX_CANTILEVER or ext.max() < min_len:
+            continue
+        z = float(pts[:, 2].mean())
+        held = 0.0
+        for (f0, f1), (v0, v1) in zip(adj, m.face_adjacency_edges):
+            if (f0 in g) == (f1 in g):
+                continue
+            other = f1 if f0 in g else f0
+            if m.triangles[other][:, 2].min() < z - 0.05:
+                held += float(np.linalg.norm(m.vertices[v0] - m.vertices[v1]))
+        if held < max_ratio * ext.max():
+            found.append((round(z, 2), round(float(ext.max()), 2), round(held, 2)))
+    return found

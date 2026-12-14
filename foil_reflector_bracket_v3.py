@@ -483,21 +483,35 @@ BOLT_HEAD_H = 6.0
 BOLT_SHOULDER_LEN = DISC_BOT - (SHELF_BOT - HEAD_GAP)  # 18.6：台阶顶住转盘底面
 BOLT_THREAD_LEN = DISC_TOP - 0.5 - (DISC_BOT - 1)  # 螺纹段，尖端低于转盘顶面 0.5
 BOLT_Z0 = SHELF_BOT - HEAD_GAP - BOLT_HEAD_H  # 螺丝头底面高度
+# 防松：螺丝随转盘转，螺丝头在托架底面上蹭，摩擦力矩随左右换向，会把螺丝慢慢拧松。
+# 拧紧后从转盘顶面往下插一根方销：转盘上一个方孔、螺丝尖端一圈 12 条竖槽，都骑在
+# 螺纹缝 r = LOCK_R 上，方销一半在转盘里、一半在螺丝槽里，螺丝就不能相对转盘转。
+# 12 条槽：拧到台阶贴住后最多倒回 30°（轴向 0.21 mm）就有一条槽对上方孔。
+# 方销上面被转盘座（Task 4）压住，下面落在槽底。
+LOCK_R = 6.0  # 方销中心离转轴（螺丝外螺纹大径处）
+LOCK_PIN = 2.0  # 方销截面边长
+LOCK_CLEAR = 0.15  # 方孔、竖槽每边间隙
+LOCK_LEN = 5.0  # 方销长
+LOCK_SLOTS = 12
+LOCK_Z1 = DISC_TOP - 0.3  # 方销顶面（低于转盘顶面）
+LOCK_Z0 = LOCK_Z1 - LOCK_LEN
 
-# ---- 弹性垫圈：托架顶面 3 片悬臂，片尖的凸点顶住转盘底面 ----
+# ---- 弹性垫圈：托架顶面 4 片悬臂，片尖的凸点顶住转盘底面 ----
 # 转盘被垫圈往上推，直到螺丝头贴住托架底面（上移 HEAD_GAP）；这时凸点仍压进 WASHER_PRELOAD。
 # 所以模型里（转盘在名义高度）凸点比转盘底面高 HEAD_GAP + WASHER_PRELOAD = 0.7。
 WASHER_PRELOAD = 0.4
 WASHER_PAD_TOP = DISC_BOT + HEAD_GAP + WASHER_PRELOAD  # 13.0
-WASHER_R = 17.0  # 凸点中心半径（在弧形槽内侧）
-WASHER_ANGLES = (0.0, 120.0, 240.0)
+# 凸点中心（转盘坐标 x, y）。悬臂沿 +x 伸出，根部在 −x 端：侧放打印（+x 朝上）时悬臂
+# 从根部竖直往上长，自由端在上面，不悬空。+x 一侧两片避开螺丝孔，−x 一侧两片避开限位凸块，
+# 凸点都在转盘底面实心处（离转轴 < 弧形槽内径 20.65，或在弧形槽角度范围外）
+WASHER_PADS = ((19.05, 11.0), (19.05, -11.0), (-14.7, 8.5), (-14.7, -8.5))
 WASHER_ARM_L = 13.0  # 悬臂长（根部到凸点中心）
 WASHER_ARM_W = 4.0
 WASHER_ARM_T = 1.6  # 悬臂厚，下面留 1.2 的变形空间
 WASHER_POCKET_DEPTH = 2.8
-WASHER_PAD = (2.5, 3.0)  # 凸点 x、y 尺寸
+WASHER_PAD = 2.5  # 凸点边长
 # 悬臂按 0.7 mm 变形估算：应变 3·t·δ/(2L²) ≈ 1.0%（PETG 可反复弯），
-# 每片推力 3EIδ/L³ ≈ 2.6 N（E ≈ 2 GPa），三片约 5～8 N，只用来消轴向晃动
+# 每片推力 3EIδ/L³ ≈ 2.6 N（E ≈ 2 GPa），四片约 6～10 N，只用来消轴向晃动
 
 # ---- 风载和手力估算（板中心受 10 N 推力，2 倍余量 → 20 N）----
 # 板中心离转向轴水平约 0.18 m，转向力矩 ≤ 20 N × 0.18 m ≈ 3.6 N·m，
@@ -802,47 +816,31 @@ def _hook_profile():
 
 
 def _washer_fingers():
-    """3 片悬臂垫圈：返回 (要挖掉的槽, 悬臂和凸点)，装配坐标。
-    悬臂都沿 y 方向：侧放打印（+x 朝上）时每一层切片里悬臂都连着根部，不会浮空"""
+    """4 片悬臂垫圈：返回 (要挖掉的槽, 悬臂和凸点)，装配坐标。
+    悬臂沿 +x，根部在 −x 端连着槽壁；槽比悬臂宽 1.5（两侧和自由端外面），下面留 1.2"""
     pockets, arms = [], []
-    px_half, py_half = WASHER_PAD[0] / 2, WASHER_PAD[1] / 2
-    for a in np.radians(WASHER_ANGLES):
-        px = WASHER_R * np.cos(a)
-        py = WASHER_R * np.sin(a) + YAW_AXIS_Y
-        s = 1.0 if np.sin(a) <= 1e-9 else -1.0  # 根部沿 ±y 背离转轴，不碰中间的螺丝孔
-        root = py - s * WASHER_ARM_L
-        tip = py + s * py_half
-        ya, yb = sorted((root, py + s * (py_half + 1.5)))
+    h = WASHER_PAD / 2
+    for px, py in WASHER_PADS:
+        py += YAW_AXIS_Y
+        root = px - WASHER_ARM_L
+        w = WASHER_ARM_W / 2
         pockets.append(
             _box(
-                px - WASHER_ARM_W / 2 - 1.5,
-                px + WASHER_ARM_W / 2 + 1.5,
-                ya,
-                yb,
+                root,
+                px + h + 1.5,
+                py - w - 1.5,
+                py + w + 1.5,
                 SHELF_TOP - WASHER_POCKET_DEPTH,
                 SHELF_TOP + 1,
             )
         )
-        ya, yb = sorted((root - s * 0.5, tip))
         arms.append(
             _box(
-                px - WASHER_ARM_W / 2,
-                px + WASHER_ARM_W / 2,
-                ya,
-                yb,
-                SHELF_TOP - WASHER_ARM_T,
-                SHELF_TOP,
+                root - 0.5, px + h, py - w, py + w, SHELF_TOP - WASHER_ARM_T, SHELF_TOP
             )
         )
         arms.append(
-            _box(
-                px - px_half,
-                px + px_half,
-                py - py_half,
-                py + py_half,
-                SHELF_TOP - 0.01,
-                WASHER_PAD_TOP,
-            )
+            _box(px - h, px + h, py - h, py + h, SHELF_TOP - 0.01, WASHER_PAD_TOP)
         )
     return pockets, arms
 
@@ -944,7 +942,31 @@ def build_disc():
     )
     half = YAW_STOP_DEG + STOP_HALF_DEG
     channel = _revolve_rz(sec, 180 - half, 180 + half)
-    return trimesh.boolean.difference([disc, thread, channel], engine="manifold")
+    lock = _lock_prism(0.0, LOCK_Z0 - 0.2, DISC_TOP + 1)
+    return trimesh.boolean.difference([disc, thread, channel, lock], engine="manifold")
+
+
+def _lock_prism(angle_deg, z0, z1, grow=LOCK_CLEAR):
+    """骑在 r = LOCK_R 上的方柱（转盘坐标），边长 LOCK_PIN + 2·grow，径向朝 angle_deg"""
+    a = LOCK_PIN / 2 + grow
+    b = _box(LOCK_R - a, LOCK_R + a, -a, a, z0, z1)
+    b.apply_transform(
+        trimesh.transformations.rotation_matrix(np.radians(angle_deg), [0, 0, 1])
+    )
+    return b
+
+
+def make_disc_lock_pin():
+    """防松方销（局部坐标：截面中心在原点，沿 z 长 LOCK_LEN），侧面贴平台躺着打印"""
+    return _box(-LOCK_PIN / 2, LOCK_PIN / 2, -LOCK_PIN / 2, LOCK_PIN / 2, 0, LOCK_LEN)
+
+
+def place_disc_lock_pin(yaw_deg=0.0):
+    """方销插在转盘方孔里（装配坐标）"""
+    pin = make_disc_lock_pin()
+    pin.apply_translation([LOCK_R, 0, LOCK_Z0])
+    pin.apply_transform(yaw_matrix(yaw_deg))
+    return pin
 
 
 def make_disc_bolt():
@@ -967,9 +989,17 @@ def make_disc_bolt():
         segment=[[0, 0, BOLT_HEAD_H - 0.5], [0, 0, BOLT_HEAD_H + BOLT_SHOULDER_LEN]],
         sections=96,
     )
-    rod = make_thread_rod(BOLT_THREAD_LEN + 1)
+    rod = make_thread_rod(BOLT_THREAD_LEN)  # 起点已伸进光杆 1 mm，尖端在 DISC_TOP − 0.5
     rod.apply_translation([0, 0, BOLT_HEAD_H + BOLT_SHOULDER_LEN - 1])
-    return trimesh.boolean.union([head, shoulder, rod], engine="manifold")
+    bolt = trimesh.boolean.union([head, shoulder, rod], engine="manifold")
+    # 尖端一圈防松竖槽（螺丝局部坐标；place_disc_bolt 里螺纹相位转角为 0，
+    # 拧到位时第 0 条槽正对转盘方孔）
+    dz = BOLT_Z0
+    slots = [
+        _lock_prism(360.0 * k / LOCK_SLOTS, LOCK_Z0 - 0.2 - dz, LOCK_Z1 + 5 - dz)
+        for k in range(LOCK_SLOTS)
+    ]
+    return trimesh.boolean.difference([bolt] + slots, engine="manifold")
 
 
 def place_disc_bolt(yaw_deg=0.0):

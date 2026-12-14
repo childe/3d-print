@@ -132,12 +132,15 @@ def test_worm_no_shallow_overhang_as_printed():
 
 from printcheck import (
     bed_contact_area,
+    end_held_strips,
     floating_floor_area,
     floating_islands,
 )  # noqa: E402
 
 from foil_reflector_bracket_v3 import (  # noqa: E402
     CLAMP_PROTRUDE_MAX,
+    make_disc_lock_pin,
+    place_disc_lock_pin,
     WORM_INSERT_DIR,
     DISC_TOP,
     PROTRUDE_MAX,
@@ -225,6 +228,20 @@ def test_yaw_stops_at_50(hook_plain, disc):
         assert clash_volume(disc_at(disc, y), hook_plain) < 0.5
 
 
+def test_end_held_strip_check_flags_old_washer_arm():
+    """打印检查自证：旧垫圈悬臂（沿 y、两侧和下面都悬空、只有根部连着墙，
+    打印时下表面 1.6 × 14.5）会被找出来；沿长边连着墙的窄唇不算"""
+    wall = trimesh.creation.box(extents=[10, 2, 10])
+    wall.apply_translation([5, 1, 5])
+    arm = trimesh.creation.box(extents=[1.6, 14.5, 4])
+    arm.apply_translation([4.8, 2 + 7.25 - 0.01, 7])
+    old = trimesh.boolean.union([wall, arm], engine="manifold")
+    assert len(end_held_strips(old)) == 1
+    lip = trimesh.creation.box(extents=[10, 2, 1])
+    lip.apply_translation([5, 3 - 0.01, 5.5])
+    assert end_held_strips(trimesh.boolean.union([wall, lip], engine="manifold")) == []
+
+
 def test_disc_retained(hook_full):
     bolt = place_disc_bolt()  # 螺丝随转盘，装配坐标
     assert clash_volume(bolt, hook_full) < 1e-3  # 螺丝头离托架底面有间隙
@@ -236,6 +253,32 @@ def test_disc_retained(hook_full):
 @pytest.mark.parametrize("yaw", [-50, 0, 37])
 def test_disc_bolt_thread_fits_disc(disc, yaw):
     assert clash_volume(place_disc_bolt(yaw), disc_at(disc, yaw)) < 1e-3
+
+
+def test_disc_bolt_locked_against_turning(hook_full, disc):
+    """防松方销插好后螺丝不能相对转盘转（转 4° 就压到方销）；螺丝和方销随转盘 ±50° 不碰挂钩"""
+    bolt, pin = place_disc_bolt(), place_disc_lock_pin()
+    d0 = disc_at(disc, 0)
+    assert clash_volume(pin, d0) < 1e-3
+    assert clash_volume(pin, bolt) < 1e-3
+    for a in (-4, 4):
+        turned = bolt.copy().apply_transform(
+            yaw_matrix(0) @ rot_z(a) @ np.linalg.inv(yaw_matrix(0))
+        )
+        assert clash_volume(turned, pin) > 0.05
+    assert pin.bounds[1][2] < DISC_TOP  # 方销不高出转盘顶面
+    assert bolt.bounds[1][2] < DISC_TOP
+    for yaw in (-50, 0, 50):
+        assert clash_volume(place_disc_bolt(yaw), hook_full) < 1e-3
+        assert clash_volume(place_disc_lock_pin(yaw), hook_full) < 1e-3
+
+
+def test_disc_lock_pin_printable_lying():
+    pin = make_disc_lock_pin().apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+    )
+    pin.apply_translation(-pin.bounds[0])
+    _check_print(pin, min_bed=5)
 
 
 def test_washer_fingers_preload_disc(disc):
@@ -339,6 +382,7 @@ def _check_print(m, min_bed=200):
     assert bed_contact_area(m) > min_bed
     assert floating_floor_area(m) < 30
     assert floating_islands(m) == []
+    assert end_held_strips(m) == []
 
 
 def test_hook_printable_on_its_side():
