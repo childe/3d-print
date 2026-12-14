@@ -647,7 +647,7 @@ def test_small_parts_printable():
 # ===================== Task 5：板托撑杆一体件 =====================
 
 from shapely import affinity  # noqa: E402
-from shapely.geometry import Point  # noqa: E402
+from shapely.geometry import Point, Polygon  # noqa: E402
 
 from foil_reflector_bracket import (  # noqa: E402
     BOARD_SIZE,
@@ -960,3 +960,99 @@ def test_nothing_protrudes_past_17mm(pose):
     assert lo >= -PROTRUDE_MAX - 1e-6
     # 复用的 v2 顶紧旋钮按 v2 已验收的 18 mm 查（控制方裁定 9）
     assert p["clamp_knob"].bounds[0][1] >= -CLAMP_PROTRUDE_MAX - 1e-6
+
+
+# ===================== 打印件导出和打印检查（Task 7）=====================
+
+from printcheck import side_cantilevers  # noqa: E402
+
+from foil_reflector_bracket_v3 import PRINT_COUNT, print_parts  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def printed():
+    return print_parts()
+
+
+def test_print_parts_list(printed):
+    """v3 新打印的零件全在；复用的 v2 顶紧旋钮、铰链销不导出"""
+    assert set(printed) == {
+        "hook",
+        "disc",
+        "disc_bolt",
+        "disc_lock_pin",
+        "worm",
+        "worm_cap",
+        "seat",
+        "seat_screw",
+        "lead_screw",
+        "nut_slider",
+        "nut_insert",
+        "screw_clip",
+        "tray_strut",
+        "pivot_pin",
+    }
+    assert PRINT_COUNT == {"worm_cap": 3, "seat_screw": 2, "pivot_pin": 2}
+    assert not {"clamp_knob", "hinge_pin"} & set(printed)
+
+
+def test_print_parts_fit_and_solid(printed):
+    for name, m in printed.items():
+        assert m.is_watertight, name
+        assert max(m.extents[:2]) <= 180 and m.extents[2] <= 180, name
+        assert m.bounds[0][2] == pytest.approx(0, abs=1e-6), name
+
+
+def test_print_parts_no_floating(printed):
+    for name, m in printed.items():
+        # 丝杆后轴颈卡簧槽的槽顶是 1 mm 宽的一圈小平台（约 22 mm²），Task 4 已按 < 30 验收
+        limit = 30.0 if name == "lead_screw" else 1.0
+        assert floating_floor_area(m) < limit, name
+        assert floating_islands(m) == [], name
+        assert end_held_strips(m) == [], name
+
+
+def _side_peg(peg_z):
+    """8 mm 高的腿 + 一根水平 Ø6 短销从侧面伸出 9 mm，销轴高 peg_z"""
+    leg = trimesh.creation.box(extents=[8, 40, 8])
+    leg.apply_translation([0, 0, 4])
+    peg = trimesh.creation.cylinder(
+        radius=3, segment=[[0, 0, peg_z], [13, 0, peg_z]], sections=64
+    )
+    return trimesh.boolean.union([leg, peg], engine="manifold")
+
+
+def test_side_cantilever_detects_v2_peg_bug():
+    """v2 a0704f7 之前的撑杆短销：Ø6 居中在 8 mm 腿上，底面离平台 1 mm，只靠侧面连着腿。
+    floating_islands 查不出（最低一层截面和腿连成一块），side_cantilevers 要报出来"""
+    bad = _side_peg(4.0)
+    assert floating_islands(bad) == []
+    found = side_cantilevers(bad)
+    assert len(found) == 1 and found[0][0] == pytest.approx(1.1, abs=0.1)
+    # a0704f7 的改法：短销底面和腿齐平，贴平台
+    assert side_cantilevers(_side_peg(3.0)) == []
+
+
+def test_side_cantilever_ignores_bridges_and_45_overhangs():
+    """两头都连着的架桥、45° 斜面不算侧向悬臂"""
+    a = trimesh.creation.box(extents=[4, 10, 10])
+    b = a.copy()
+    a.apply_translation([-6, 0, 5])
+    b.apply_translation([6, 0, 5])
+    top = trimesh.creation.box(extents=[16, 10, 2])
+    top.apply_translation([0, 0, 11])
+    bridge = trimesh.boolean.union([a, b, top], engine="manifold")
+    assert side_cantilevers(bridge) == []
+    ramp = trimesh.creation.extrude_polygon(
+        Polygon([(0, 0), (10, 0), (20, 10), (0, 10)]), height=10
+    )
+    ramp.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    ramp.apply_translation([0, 0, -ramp.bounds[0][2]])
+    assert ramp.is_watertight
+    assert side_cantilevers(ramp) == []
+
+
+def test_no_side_cantilever(printed):
+    # 逐层切片：某层截面里有一块，在它下面 2 mm 内没有材料托着，并且离平台 > 0.5 mm
+    for name, m in printed.items():
+        assert side_cantilevers(m) == [], name

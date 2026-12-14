@@ -9,6 +9,20 @@
 
 自锁：蜗杆和丝杆的螺旋角都 ≤ 6°（PETG 摩擦角约 10° 以上），手松开后板不会自己转。
 风载：按板中心受 10 N 推力、2 倍余量估算。
+
+打印件清单（PETG，Bambu A1 mini，不加支撑；main() 导出到 output/foil_bracket_v3/）：
+- hook 挂钩（含蜗杆托架、限位凸块、4 片悬臂弹性垫圈）×1，侧放 +x 朝上
+- worm_cap 蜗杆托架燕尾卡扣盖 ×3，截面贴平台
+- disc 转盘（60 齿蜗轮齿圈 + 顶板）×1，齿圈面贴平台
+- disc_bolt 转盘台阶螺丝 ×1、disc_lock_pin 防松方销 ×1
+- worm 蜗杆 + 左右手轮 ×1，手轮贴平台竖着打印
+- seat 转盘座（铰链耳板、丝杆轴承座、滑块导向墙）×1，底板贴平台
+- seat_screw 转盘座台阶螺丝 ×2
+- lead_screw 丝杆 + 俯仰手轮 ×1，手轮贴平台竖着打印；screw_clip 丝杆卡簧 ×1
+- nut_slider 螺母滑块 ×1；nut_insert 可换螺母 ×1
+- tray_strut 板托撑杆一体件 ×1，粘 KT 板那面贴平台
+- pivot_pin 撑杆下端卡扣短销 ×2，头贴平台
+复用 v2、不用重打（v3 不导出）：clamp_knob 顶紧旋钮 ×1、hinge_pin 铰链销 ×2。
 """
 
 import functools
@@ -2037,3 +2051,72 @@ def assemble(yaw_deg=0.0, tilt_deg=20.0, bar_thickness=BAR_THICKNESS):
         **_turning_parts(float(yaw_deg), float(tilt_deg)),
     }
     return {k: m.copy() for k, m in parts.items()}
+
+
+# ===================== 打印件导出（Task 7）=====================
+OUTPUT_DIR = "output/foil_bracket_v3"
+PRINT_COUNT = {"worm_cap": 3, "seat_screw": 2, "pivot_pin": 2}  # 其余各打 1 个
+REUSED_V2 = "clamp_knob ×1、hinge_pin ×2（v2 已打印，直接复用，不重打）"
+
+
+def print_parts():
+    """v3 新打印的所有零件，已摆好打印朝向（和各自的打印检查测试用的朝向一致）。
+    复用的 v2 零件（clamp_knob、hinge_pin ×2）不在这里。"""
+    lie_y_up = trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0])
+    parts = {
+        # 侧放，+x 朝上，轮廓贴平台（层线平行于轮廓，顶紧时腿不沿层线开裂）
+        "hook": print_orient_hook(build_hook()),
+        # 齿圈面贴平台正着打印
+        "disc": build_disc(),
+        # 头贴平台
+        "disc_bolt": make_disc_bolt(),
+        # 方销躺平打印
+        "disc_lock_pin": make_disc_lock_pin().apply_transform(lie_y_up),
+        # 手轮盘面贴平台，蜗杆竖立（45° 齿面朝下）
+        "worm": make_worm().apply_transform(lie_y_up),
+        "worm_cap": print_orient_cap(make_worm_cap()),
+        # 底板贴平台
+        "seat": build_seat(),
+        # 头贴平台
+        "seat_screw": make_seat_screw(),
+        # 手轮贴平台竖着打印
+        "lead_screw": print_orient_lead_screw(make_lead_screw()),
+        # 底板贴平台
+        "nut_slider": build_nut_slider(),
+        # 轴竖直，45° 齿面朝下
+        "nut_insert": print_orient_nut_insert(make_nut_insert()),
+        # 平放
+        "screw_clip": make_screw_clip(),
+        # 板托和撑杆一体打印：粘 KT 板那面贴平台，撑杆折叠、横梁已在套管里
+        "tray_strut": print_orient_tray_strut(*build_tray_strut()),
+        # 头贴平台
+        "pivot_pin": print_orient_pivot_pin(make_pivot_pin()),
+    }
+    return {name: _to_bed(m) for name, m in parts.items()}
+
+
+def main():
+    import os
+
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
+    for name, part in print_parts().items():
+        path = f"{OUTPUT_DIR}/{name}.stl"
+        part.export(path)
+        x, y, z = part.extents
+        n = PRINT_COUNT.get(name, 1)
+        print(
+            f"{name:14s} x{n}  {x:6.1f} x {y:6.1f} x {z:6.1f} mm  "
+            f"watertight={part.is_watertight}  -> {path}"
+        )
+    print(f"复用 v2 零件：{REUSED_V2}")
+    # 装配预览（左右 0°、俯仰 20°，不含方钢和 KT 板）
+    p = assemble(0, 20)
+    preview = trimesh.util.concatenate(
+        [m for k, m in p.items() if k not in ("bar", "board")]
+    )
+    preview.export(f"{OUTPUT_DIR}/assembly.stl")
+    print(f"assembly preview -> {OUTPUT_DIR}/assembly.stl")
+
+
+if __name__ == "__main__":
+    main()
