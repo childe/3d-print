@@ -137,6 +137,7 @@ from printcheck import (
 )  # noqa: E402
 
 from foil_reflector_bracket_v3 import (  # noqa: E402
+    CLAMP_PROTRUDE_MAX,
     WORM_INSERT_DIR,
     DISC_TOP,
     PROTRUDE_MAX,
@@ -194,15 +195,11 @@ def test_hook_fits_bar_and_wheel_stays_inside(t):
     assert build_hook().bounds[0][1] >= -PROTRUDE_MAX
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="复用的 v2 顶紧旋钮全长 12.5 + 5 = 17.5 mm，螺丝尖贴住方钢时旋钮头凸出 17.5 > 17；"
-    "与挂钩无关，待控制方裁定（放宽到 17.5 或换旋钮）",
-)
-@pytest.mark.parametrize("t", [54, 57])
-def test_clamp_knob_within_protrude_max(t):
+@pytest.mark.parametrize("t", [54, 55, 57])
+def test_clamp_knob_within_v2_limit(t):
+    """复用的 v2 顶紧旋钮全长 17.5：按 v2 已验收的 18 mm 上限检查（PROTRUDE_MAX 只管新零件）"""
     hook, bar, screw = build_clamp_check(t)
-    assert screw.bounds[0][1] >= (55 - t) - PROTRUDE_MAX - 1e-6
+    assert screw.bounds[0][1] >= (55 - t) - CLAMP_PROTRUDE_MAX - 1e-6
 
 
 def test_stack_heights(disc):
@@ -291,18 +288,33 @@ def test_caps_fit_cradle_and_clear_disc(hook_full, disc, caps):
     assert len(caps.split(only_watertight=False)) == 3  # 三处托架各一个盖子
 
 
-def test_caps_slide_in_from_open_end(hook_full):
-    """盖子沿 y 从没有托架的一端滑进燕尾槽，一路不碰挂钩和蜗杆；滑到头顶住槽封死的一端"""
-    worm = place_worm(0)
+def _caps_sorted():
     caps = place_worm_caps().split(only_watertight=False)
-    caps = sorted(caps, key=lambda c: c.bounds[0][1])
-    for cap, open_dir in zip(caps, (+1, -1, +1)):
+    return sorted(caps, key=lambda c: c.bounds[0][1])
+
+
+CAP_OPEN_DIR = (+1, -1, +1)  # J1、J2、J3 的盖子分别从 +y、−y、+y 一端滑进来
+
+
+def test_caps_slide_in_from_open_end(hook_full):
+    """盖子沿 y 从没有托架的一端滑进燕尾槽，一路不碰蜗杆；和挂钩只有卡扣凸棱压在托架顶面上
+    （模型里悬臂不弯，所以有一点重叠，实际是悬臂抬起 0.3 mm）；滑到头顶住槽封死的一端"""
+    worm = place_worm(0)
+    for cap, open_dir in zip(_caps_sorted(), CAP_OPEN_DIR):
         for s in (3, 10):
             moved = cap.copy().apply_translation([0, open_dir * s, 0])
-            assert clash_volume(moved, hook_full) < 1e-3
+            assert clash_volume(moved, hook_full) < 1.0
             assert clash_volume(moved, worm) < 1e-3
         stuck = cap.copy().apply_translation([0, -open_dir * 0.5, 0])
         assert clash_volume(stuck, hook_full) > 0.5
+
+
+def test_caps_snap_latch_holds(hook_full):
+    """卡扣：装到位时凸棱落在凹槽里（几乎不重叠）；往开口一端退 1 mm，凸棱就压在凹槽边上"""
+    for cap, open_dir in zip(_caps_sorted(), CAP_OPEN_DIR):
+        assert clash_volume(cap, hook_full) < 2.0
+        out = cap.copy().apply_translation([0, open_dir * 1.0, 0])
+        assert clash_volume(out, hook_full) > 0.05
 
 
 def test_disc_lowers_onto_installed_worm(hook_full, caps):

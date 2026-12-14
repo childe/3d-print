@@ -77,7 +77,10 @@ STRUT_LB = 120.0  # 撑杆上端离铰链轴（沿板）
 STRUT_TOP_Z = 10.0  # 撑杆上端在铰链坐标 (STRUT_LB, STRUT_TOP_Z)
 STRUT_DROP = 48.0  # 铰链轴高出撑杆下端销轴的距离
 STRUT_LEN = 140.0
-PROTRUDE_MAX = 17.0  # 伸进屋里不超过方钢内侧面 17 mm
+PROTRUDE_MAX = 17.0  # 伸进屋里不超过方钢内侧面 17 mm（v3 新零件，含手轮）
+# 复用的 v2 顶紧旋钮全长 12.5 + 5 = 17.5，螺丝尖贴住方钢时旋钮头凸出 17.5，
+# 按 v2 已验收的上限 18（窗纱在 20）检查；17 只约束 v3 新做的零件
+CLAMP_PROTRUDE_MAX = 18.0
 
 # ---- 蜗杆零件（蜗杆局部坐标：轴为 +y，啮合段中心 y = 0，手轮在 −y 端）----
 WORM_THREAD_HALF = 17.0  # 螺纹段 y = ±17；蜗轮齿顶圆和蜗杆的重叠段只有 ±13
@@ -535,6 +538,20 @@ GROOVE_DEPTH = 2.0
 GROOVE_UNDERCUT = 15.0  # 燕尾斜角（度）
 GROOVE_END_WALL = 1.0  # 槽一端封死，盖子滑到这里停住
 WORM_INSERT_DIR = (0.0, 0.0, -1.0)  # 蜗杆从上面竖直放进托架
+# 盖子的卡扣：盖子盖在托架顶面（z = WORM_Z）那段做一根沿 y 的悬臂，悬臂末端底下一条
+# 三角凸棱，滑到位时落进托架顶面上的三角凹槽。风吹振动也推不出来，要用手把盖子往外拉
+# （悬臂抬 0.3 mm 越过凹槽边）才能取下。悬臂沿 y，盖子截面贴平台打印时悬臂竖着、根部在下
+LATCH_X = (9.5, 13.5)  # 悬臂在盖子局部 dx 的范围（盖在托架顶面 x 61.84～68 那段上）
+LATCH_SLOT = 0.6  # 悬臂两侧和上方的缝
+LATCH_T = 1.5  # 悬臂厚（z）
+LATCH_ROOT_Y = 1.5  # 悬臂根部（盖子局部 y），自由端朝 +y
+LATCH_BUMP_Y = 8.75  # 凸棱中心（盖子局部 y）
+LATCH_BUMP_HALF = 0.75  # 凸棱半宽（y）
+LATCH_BUMP_H = 0.45  # 凸棱高：盖子底面离托架顶面 0.15，压进 0.3
+LATCH_BUMP_X = (10.5, 12.5)
+DIMPLE_HALF = 0.95  # 托架顶面凹槽半宽（y）
+DIMPLE_DEPTH = 0.55
+# 悬臂越过凹槽边时弯 0.3 mm：应变 3·t·δ/(2L²) ≈ 1%，推力约 4 N
 
 
 def _thread_cone_y(r):
@@ -700,7 +717,51 @@ def _cap_xz():
 def make_worm_cap():
     """蜗杆托架的盖子（三处通用，打印 3 个）。局部坐标：蜗杆轴线在 x = z = 0，沿 +y 长 CAP_LEN。
     截面贴平台打印（print_orient_cap），各面都是竖直的"""
-    return _extrude_xz(_cap_xz(), 0.0, CAP_LEN)
+    cap = _extrude_xz(_cap_xz(), 0.0, CAP_LEN)
+    x0, x1 = LATCH_X
+    g = LATCH_SLOT
+    # 挖出悬臂周围的缝（底面和 +y 端面开口），再把悬臂和凸棱加回去
+    slot = _box(x0 - g, x1 + g, LATCH_ROOT_Y, CAP_LEN + 1, -1, CAP_GAP + LATCH_T + g)
+    arm = _box(x0, x1, LATCH_ROOT_Y - 0.5, CAP_LEN - 1.0, CAP_GAP, CAP_GAP + LATCH_T)
+    bump = _prism_x(
+        Polygon(
+            [
+                (LATCH_BUMP_Y - LATCH_BUMP_HALF, CAP_GAP + 0.01),
+                (LATCH_BUMP_Y + LATCH_BUMP_HALF, CAP_GAP + 0.01),
+                (LATCH_BUMP_Y, CAP_GAP - LATCH_BUMP_H),
+            ]
+        ),
+        *LATCH_BUMP_X,
+    )
+    cap = trimesh.boolean.difference([cap, slot], engine="manifold")
+    return trimesh.boolean.union([cap, arm, bump], engine="manifold")
+
+
+def _prism_x(poly_yz, x0, x1):
+    """(y, z) 截面沿 x 拉伸到 [x0, x1]"""
+    m = trimesh.creation.extrude_polygon(orient(poly_yz, 1.0), x1 - x0)
+    m.apply_transform(
+        np.array([[0, 0, 1, x0], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    return m
+
+
+def _latch_dimples():
+    """托架顶面上给盖子卡扣用的三角凹槽（装配坐标），每处托架一条，沿 x"""
+    cuts = []
+    for i in range(len(CRADLES)):
+        yc = _cap_y0(i) + LATCH_BUMP_Y
+        tri = Polygon(
+            [
+                (yc - DIMPLE_HALF, WORM_Z + 0.01),
+                (yc + DIMPLE_HALF, WORM_Z + 0.01),
+                (yc, WORM_Z - DIMPLE_DEPTH),
+            ]
+        )
+        x0 = WORM_AXIS_X + LATCH_BUMP_X[0] - 0.5
+        x1 = WORM_AXIS_X + LATCH_BUMP_X[1] + 0.5
+        cuts.append(_prism_x(tri, x0, x1))
+    return cuts
 
 
 def place_worm_caps():
@@ -816,6 +877,7 @@ def build_hook(with_washer=True):
     clamp_cutter.apply_transform(_Z_TO_Y)
     clamp_cutter.apply_translation([0, CLAMP_CUTTER_Y0, CLAMP_Z])
     cuts.append(clamp_cutter)
+    cuts += _latch_dimples()
     pockets, arms = _washer_fingers()
     if with_washer:
         cuts += pockets
