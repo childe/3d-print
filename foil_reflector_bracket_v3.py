@@ -29,16 +29,23 @@ from foil_reflector_bracket import (
     INNER_LEG,
     INNER_LEG_Y,
     LEG_DEPTH,
+    LUG_R,
+    LUG_T,
+    LUG_X,
     OUTER_LEG,
+    PIN_HEAD_H,
     SHELF_BOT,
     SHELF_TOP,
+    THREAD_FLAT,
     THREAD_PITCH,
     YAW_AXIS_Y,
     _box,
     _to_bed,
     _yaw_matrix,
+    _X_TO_Z,
     _Z_TO_Y,
     make_clamp_knob,
+    make_hinge_pin,
     make_thread_hole_cutter,
     make_thread_rod,
 )
@@ -205,30 +212,29 @@ def _worm_profile_breaks():
     )
 
 
-def _worm_thread(length, chamfer_r, z_ref):
-    """沿 +z 的单头右旋蜗杆螺纹段，底面 z = 0。螺纹中线在 θ = 0 时过 z = z_ref。
+def _helical_tube(u0, u1, pitch, radius_fn, breaks, n_theta=192, n_rows=48):
+    """沿 +z 的单头右旋螺纹“管”（manifold），两端多出两圈，调用方再求交截齐。
 
-    v2 的 _threaded_cylinder 是对称 60° 牙型（齿形角约 26° 且平台比例固定），不是蜗杆的
-    不对称梯形齿条齿形；它的 (θ, z) 网格还会把齿形拐角切成比 45° 更平的小斜面。
-    这里网格沿螺旋线排：顶点 (θ, u) 在 z = u + p·θ/2π，同一行 u 半径不变，
-    行距里插入齿形拐点，齿面都是平整的螺旋面，朝下齿面处处正好 WORM_FLANK_DOWN。
-    先造一段两端多出的螺旋管，再和底端倒角锥台（离水平面 50°）、顶面求交截齐。
+    radius_fn(u)：螺纹轴向截面，周期 pitch；breaks：一个周期内齿形拐点的 u。
+    网格沿螺旋线排：顶点 (θ, u) 在 z = u + p·θ/2π，同一行 u 半径不变，
+    行距里插入齿形拐点，齿面都是平整的螺旋面（齿形角处处与轴向截面一致）。
+    （v2 的 _threaded_cylinder 用 (θ, z) 网格，会把齿形拐角切成比齿面更平的小斜面。）
+    覆盖 z ∈ [u0, u1]（两端各多两个周期，端口扇形封到轴上）。
     """
-    p = _worm_pitch()
-    n_theta = 192
-    # 一个齿距内的行：均匀 48 行，再插入 4 个拐点（换算成 u 的相位）
-    breaks = np.mod(_worm_profile_breaks() + z_ref, p)
-    q = np.linspace(0, p, 48, endpoint=False)
+    p = pitch
+    breaks = np.mod(np.asarray(breaks, float), p)
+    q = np.linspace(0, p, n_rows, endpoint=False)
     # 去掉离拐点太近的均匀行，免得出现极窄的扭曲四边形
     near = np.abs((q[:, None] - breaks[None, :] + p / 2) % p - p / 2).min(axis=1)
-    q = np.sort(np.concatenate([q[near > p / 96], breaks]))
+    q = np.sort(np.concatenate([q[near > p / (2 * n_rows)], breaks]))
     n_per = len(q)
-    periods = int(np.ceil(length / p)) + 4
-    u = (np.arange(periods)[:, None] * p + q[None, :]).ravel() - 2 * p
+    start = np.floor(u0 / p) * p - 2 * p
+    periods = int(np.ceil((u1 - start) / p)) + 2
+    u = (np.arange(periods)[:, None] * p + q[None, :]).ravel() + start
     n_rows = len(u)
     theta = np.linspace(0, 2 * np.pi, n_theta, endpoint=False)
     tt, uu = np.meshgrid(theta, u)  # 行 = u，列 = θ
-    rr = _worm_radius(uu - z_ref)
+    rr = radius_fn(uu)
     zz = uu + p * tt / (2 * np.pi)
     verts = np.column_stack(
         [(rr * np.cos(tt)).ravel(), (rr * np.sin(tt)).ravel(), zz.ravel()]
@@ -262,20 +268,36 @@ def _worm_thread(length, chamfer_r, z_ref):
     verts = list(verts)
     fans = []
     while nxt:
-        start = next(iter(nxt))
-        cycle = [start]
-        while nxt[cycle[-1]] != start:
+        first = next(iter(nxt))
+        cycle = [first]
+        while nxt[cycle[-1]] != first:
             cycle.append(nxt.pop(cycle[-1]))
         nxt.pop(cycle[-1])
         c = len(verts)
         verts.append([0.0, 0.0, float(np.mean([verts[i][2] for i in cycle]))])
         fans += [[c, a, b] for a, b in zip(cycle, cycle[1:] + cycle[:1])]
     tube = trimesh.Trimesh(np.array(verts), np.vstack([faces, fans]), process=False)
-    tube_m = manifold3d.Manifold(
+    return manifold3d.Manifold(
         manifold3d.Mesh(
             vert_properties=np.asarray(tube.vertices, np.float32),
             tri_verts=np.asarray(tube.faces, np.uint32),
         )
+    )
+
+
+def _worm_thread(length, chamfer_r, z_ref):
+    """沿 +z 的单头右旋蜗杆螺纹段，底面 z = 0。螺纹中线在 θ = 0 时过 z = z_ref。
+
+    v2 的 _threaded_cylinder 是对称 60° 牙型（齿形角约 26° 且平台比例固定），不是蜗杆的
+    不对称梯形齿条齿形。这里用 _helical_tube，朝下齿面处处正好 WORM_FLANK_DOWN。
+    先造一段两端多出的螺旋管，再和底端倒角锥台（离水平面 50°）、顶面求交截齐。
+    """
+    tube_m = _helical_tube(
+        0.0,
+        length,
+        _worm_pitch(),
+        lambda u: _worm_radius(u - z_ref),
+        _worm_profile_breaks() + z_ref,
     )
     # 底端倒角：底小顶大的锥台；顶端平切
     r_big = worm_outer_r() + 1.0
@@ -914,6 +936,7 @@ def build_disc():
     """转盘（转盘坐标，z 同装配坐标）：60 齿蜗轮齿圈在下（齿宽中面在 WORM_Z），
     上面是 r = DISC_PLATE_R 的顶板，顶面 DISC_TOP。中心 M12 内螺纹给台阶螺丝；
     底面一条弧形槽套住挂钩上的限位凸块，槽两端在 ±YAW_STOP_DEG 挡住凸块。
+    顶面两个 M12 盲螺纹孔（SEAT_SCREW_XY）给转盘座的台阶螺丝（Task 4）。
     齿圈面贴平台正着打印：顶板比齿圈小，弧形槽顶是 45° 尖顶，都不悬空。"""
     wheel = make_worm_wheel()
     wheel.apply_translation([0, 0, WORM_Z])
@@ -943,7 +966,14 @@ def build_disc():
     half = YAW_STOP_DEG + STOP_HALF_DEG
     channel = _revolve_rz(sec, 180 - half, 180 + half)
     lock = _lock_prism(0.0, LOCK_Z0 - 0.2, DISC_TOP + 1)
-    return trimesh.boolean.difference([disc, thread, channel, lock], engine="manifold")
+    seat_holes = []
+    for x, y in SEAT_SCREW_XY:
+        c = make_thread_hole_cutter(SEAT_SCREW_HOLE_DEPTH + 1)
+        c.apply_translation([x, y, SEAT_SCREW_HOLE_Z0])
+        seat_holes.append(c)
+    return trimesh.boolean.difference(
+        [disc, thread, channel, lock] + seat_holes, engine="manifold"
+    )
 
 
 def _lock_prism(angle_deg, z0, z1, grow=LOCK_CLEAR):
@@ -1016,3 +1046,588 @@ def place_disc_bolt(yaw_deg=0.0):
     bolt.apply_translation([0, 0, BOLT_Z0])
     bolt.apply_transform(yaw_matrix(yaw_deg))
     return bolt
+
+
+# ===================== 转盘座、丝杆、螺母滑块（Task 4）=====================
+# 叠高（转盘坐标，z 同装配坐标）：
+#   转盘顶面 DISC_TOP = 25.3 → 转盘座底板（顶面 SEAT_BASE_TOP）→ 丝杆轴 SCREW_Z
+#   → 螺母滑块侧板上的销轴 PIVOT_Z → 铰链轴 HINGE_Z = PIVOT_Z + STRUT_DROP。
+# SCREW_Z 由俯仰手轮定：手轮 Ø36 在转盘顶面上方（离转向轴 < 40），手轮最低点要高出 DISC_TOP。
+# PIVOT_Z 由撑杆下端的环定：环（外半径 PIVOT_RING_R）套在销上，从螺母上面过，留 0.55。
+TILT_HANDWHEEL_D = 36.0
+TILT_HANDWHEEL_T = 6.0
+TILT_HANDWHEEL_GROOVES = 16
+TILT_HANDWHEEL_GROOVE_R = 1.4
+SCREW_Z = 44.5  # 手轮最低点 26.5，比转盘顶面高 1.2
+NUT_W = 18.0  # 螺母方块截面边长（x、z）
+NUT_L = 16.0  # 螺母长（y）
+NUT_POCKET_CLEAR = 0.15  # 螺母和滑块方槽每边间隙
+PIVOT_PIN_R = 4.0  # 销轴半径（Task 5 做 Ø8 销，穿过滑块两片侧板和撑杆下端的环）
+PIVOT_HOLE_R = PIVOT_PIN_R + 0.2
+PIVOT_RING_R = 7.3  # 给撑杆下端的环留的外半径（销孔 4.3 + 壁 3）
+PIVOT_RING_W = 16.0  # 环宽：两片侧板之间的空当 2 × NUT_HALF_POCKET = 18.3
+PIVOT_Z = SCREW_Z + NUT_W / 2 + NUT_POCKET_CLEAR + 0.55 + PIVOT_RING_R  # 61.5
+HINGE_Z = PIVOT_Z + STRUT_DROP  # 109.5
+
+# ---- 梯形丝杆：单头，导程 SCREW_LEAD，牙深 0.5·导程 ----
+# 丝杆竖着打印（手轮贴平台，+y 朝上）。轴向截面在一个导程里沿 +y 依次是：
+# 朝下的齿面（齿根 → 齿顶，轴向走 SCREW_RUN_DOWN ≥ 牙深，离水平面 ≥ 45°）、齿顶平台、
+# 朝上的齿面（陡，轴向只走 SCREW_RUN_UP）、齿根平台。
+# 螺母内螺纹 = 这个截面在 (y, r) 平面里向外偏移 NUT_CLEAR（齿顶、齿根径向间隙 0.3，
+# 两侧齿面法向间隙也是 0.3）；螺母倒过来竖着打印，它朝下的面就是 45° 那侧，也不悬空。
+# 只按径向放大 0.3 时，陡的那侧齿面轴向只差 0.08，打印件会咬死，所以按法向偏移。
+SCREW_DEPTH = 0.5 * SCREW_LEAD  # 1.5
+SCREW_RUN_DOWN = 1.6  # 朝下齿面的轴向长度：atan(1.6/1.5) = 46.8°
+SCREW_RUN_UP = 0.3
+SCREW_CREST = 0.4
+NUT_CLEAR = 0.3
+SCREW_ROOT_R = SCREW_D / 2 - SCREW_DEPTH  # 4.5
+
+# ---- 螺母滑块（滑块局部坐标：销轴中心在原点，丝杆轴在 z = SCREW_Z − PIVOT_Z）----
+# 滑块是一个 U 形槽：底板 + 两片侧板（同时是夹销轴的侧板）+ 两端挡板（丝杆穿过）。
+# 螺母从上面放进方槽，丝杆拧进去以后螺母就出不来；换螺母时把丝杆退出来。
+# 螺母中心比销轴往 −y 偏 3 mm：滑块后端离销轴近一些，后轴承座可以往前挪，
+# 后轴承座底下的 45° 斜面（见 build_seat）才包得住轴承孔。
+NUT_OFFSET = -3.0
+SLIDER_FLOOR = 2.5
+SLIDER_SIDE = 3.0
+SLIDER_END = 3.0
+SLIDER_HOLE_R = SCREW_D / 2 + 0.6  # 挡板上给丝杆的过孔
+NUT_HALF_POCKET = NUT_W / 2 + NUT_POCKET_CLEAR  # 9.15
+SLIDER_HALF_W = NUT_HALF_POCKET + SLIDER_SIDE  # 12.15
+SLIDER_Y0 = NUT_OFFSET - NUT_L / 2 - NUT_POCKET_CLEAR - SLIDER_END  # −14.15
+SLIDER_Y1 = NUT_OFFSET + NUT_L / 2 + NUT_POCKET_CLEAR + SLIDER_END  # 8.15
+CHEEK_TOP_R = 8.0  # 侧板顶上包住销孔的圆弧半径
+# 滑块底面后缘 45° 倒角：转盘座导向槽后段的槽底按 45° 往上抬（接住后轴承座，见 build_seat），
+# 滑块走到 40° 时后缘不碰那段斜槽底
+SLIDER_CHAMFER = 2.5
+
+# ---- 转盘座 ----
+SEAT_R = 42.0  # 底板贴转盘的部分最大半径；再往外按 45° 往上收（蜗杆上方、打印不悬空）
+WORM_CLEAR_Z = WORM_Z + worm_outer_r() + 0.5  # 25.9：半径 > SEAT_R 处底面不低于它
+SEAT_BASE_T = 4.7
+SEAT_BASE_TOP = DISC_TOP + SEAT_BASE_T  # 30.0
+GUIDE_CLEAR = 0.3  # 滑块侧面到导向墙
+GUIDE_WALL = 4.0
+GUIDE_X0 = SLIDER_HALF_W + GUIDE_CLEAR  # 12.45 导向墙内面
+GUIDE_X1 = GUIDE_X0 + GUIDE_WALL  # 16.45
+GUIDE_TOP = SCREW_Z + 1.0  # 导向墙顶低于销孔：销轴可以从侧面插进去
+BLOCK_T = 4.0  # 前、后轴承座厚
+END_GAP = 1.0  # 俯仰到 0° / 40° 时滑块离轴承座；再多拧就顶住，是两端的硬限位
+FRONT_BLOCK_Y1 = nut_y(0) + SLIDER_Y0 - END_GAP  # −22.57
+FRONT_BLOCK_Y0 = FRONT_BLOCK_Y1 - BLOCK_T
+REAR_BLOCK_Y0 = nut_y(TILT_MAX) + SLIDER_Y1 + END_GAP  # 50.31
+REAR_BLOCK_Y1 = REAR_BLOCK_Y0 + BLOCK_T
+FRONT_BLOCK_TOP = SCREW_Z + 10.5
+REAR_BLOCK_TOP = SCREW_Z + 8.5
+LUG_BASE_HALF = 22.0  # 耳板根部沿 y 的半宽（顶上是 LUG_R）
+
+# ---- 丝杆各段（转盘坐标 y）----
+# +y 推力：手轮轮毂端面顶前轴承座的 −y 面；−y 推力：后轴颈槽里的卡簧顶后轴承座的 +y 面。
+# 丝杆从 −y 端整根穿进去（前轴承孔放得过螺纹），所以两个推力面只能一个靠轮毂、
+# 一个靠装上去的卡簧。卡簧只受 −y 推力（板的重量把撑杆往下压，螺母被推向 −y，丝杆被拉向 −y）。
+THRUST_GAP = 0.2
+FRONT_JOURNAL_R = SCREW_D / 2 - 0.05  # 5.95：比螺纹大径略小，接口处不留朝下的台阶
+FRONT_BORE_R = SCREW_D / 2 + 0.25  # 6.25：螺纹段能穿过去
+REAR_JOURNAL_R = SCREW_ROOT_R - 0.1  # 4.4：能穿过螺母内孔（4.8）
+REAR_BORE_R = REAR_JOURNAL_R + 0.25
+HUB_R = 8.0
+HUB_L = 1.0
+HUB_Y1 = FRONT_BLOCK_Y0 - THRUST_GAP  # 轮毂端面
+TILT_HANDWHEEL_Y = HUB_Y1 - HUB_L - TILT_HANDWHEEL_T / 2  # 手轮盘中面，约 −30.8
+SCREW_Y_MIN = HUB_Y1 - HUB_L - TILT_HANDWHEEL_T
+THREAD_Y0 = FRONT_BLOCK_Y1 + 0.5
+THREAD_Y1 = REAR_BLOCK_Y0 - 0.7
+CLIP_T = 2.0
+CLIP_Y0 = REAR_BLOCK_Y1 + THRUST_GAP  # 卡簧（模型位置）贴近后轴承座的面
+GROOVE_R = 3.5  # 卡簧槽底半径
+GROOVE_Y0 = CLIP_Y0 - 0.1
+GROOVE_Y1 = CLIP_Y0 + CLIP_T + 0.1
+SCREW_Y_MAX = GROOVE_Y1 + 1.5
+CLIP_R_IN = GROOVE_R + 0.1
+CLIP_R_OUT = 8.0
+CLIP_MOUTH = 6.2  # 开口比槽底直径 7 窄：卡上去时两臂各撑开 0.4
+
+# ---- 转盘座固定：两颗打印的台阶螺丝，从座顶面往下拧进转盘顶面的 M12 盲孔 ----
+# 台阶（光杆 Ø12）配座上 Ø12.3 的孔：定位、防转（转 1° 就被卡住）；螺丝头压住底板：防掀。
+# 放在 +x 一侧：−x 一侧转盘底下有限位弧形槽，盲孔打不深。
+SEAT_SCREW_XY = ((25.5, 13.0), (25.5, -13.0))
+SEAT_SCREW_HOLE_R = 6.15
+SEAT_SCREW_HEAD_D = 16.0
+SEAT_SCREW_HEAD_H = 5.0
+SEAT_SCREW_THREAD = 9.0  # 拧进转盘的螺纹长
+SEAT_SCREW_HOLE_DEPTH = 10.0
+SEAT_SCREW_HOLE_Z0 = DISC_TOP - SEAT_SCREW_HOLE_DEPTH  # 盲孔底
+
+# ---- 风载估算（板中心 10 N，2 倍余量 → 20 N）----
+# 板中心离铰链轴约 31 + 150 = 181 mm，对铰链的力矩 ≈ 3.6 N·m。撑杆上端离铰链 120 mm，
+# 撑杆和板的夹角在 0° 时约 24°、40° 时约 31°，撑杆力 F ≈ 3.6 / (0.12·sin24°) ≈ 75 N。
+# - 丝杆轴向力 ≤ F·cos24° ≈ 70 N：螺母旋合 16 mm（5 圈），螺纹根部剪切面约 200 mm²，
+#   < 0.5 MPa；轮毂端面（约 90 mm²）、卡簧（约 140 mm²）的压应力都 < 1 MPa。
+# - 自锁：螺旋角 5.2°（screw_lead_angle），PETG 摩擦角约 14°，加上 45° 齿面，风推不动丝杆。
+#   手拧：力矩 ≈ 70 × 5.25 × tan(5° + 19°) ≈ 0.16 N·m，手轮边缘约 9 N。
+# - 销轴 Ø8 双剪：75 / (2 × 50 mm²) < 1 MPa。
+# - 耳板：铰链销上每侧约 40 N，耳板根部 10 × 44 mm，高 84 mm，弯曲应力约 1 MPa。
+# - 转盘座台阶螺丝：掀翻力矩约 20 N × 0.2 m = 4 N·m，最坏绕座 +x 边翻，力臂约 16 mm，
+#   两颗螺丝共受约 250 N，M12 旋合 9 mm，牙根剪切 < 1 MPa，螺杆拉应力约 2 MPa。
+
+
+def _screw_profile():
+    """丝杆轴向截面一个导程内的拐点 (u, r)，u 从朝下齿面的根部算起"""
+    rr, rm = SCREW_ROOT_R, SCREW_D / 2
+    u1 = SCREW_RUN_DOWN
+    u2 = u1 + SCREW_CREST
+    u3 = u2 + SCREW_RUN_UP
+    return np.array([0.0, u1, u2, u3]), np.array([rr, rm, rm, rr])
+
+
+def _nut_profile():
+    """螺母内螺纹（刀具）的轴向截面拐点：丝杆截面在 (u, r) 平面里向外偏移 NUT_CLEAR（尖角）"""
+    us, rs = _screw_profile()
+    p = SCREW_LEAD
+    k = np.arange(-2, 3)
+    uu = (k[:, None] * p + us[None, :]).ravel()
+    rr = np.tile(rs, len(k))
+    poly = Polygon([(uu[0], 0.0)] + list(zip(uu, rr)) + [(uu[-1], 0.0)])
+    grown = poly.buffer(NUT_CLEAR, join_style="mitre", mitre_limit=10.0)
+    pts = np.asarray(grown.exterior.coords)
+    top = pts[pts[:, 1] > SCREW_ROOT_R - 0.01]
+    # 取中间一个导程的拐点
+    sel = top[(top[:, 0] >= 0) & (top[:, 0] < p)]
+    order = np.argsort(sel[:, 0])
+    return sel[order, 0], sel[order, 1]
+
+
+def _periodic_radius(us, rs):
+    """拐点 (us, rs) 周期延拓、分段线性的截面函数 r(u)"""
+    p = SCREW_LEAD
+    us = np.asarray(us, float)
+    xp = np.concatenate([us - p, us, us + p])
+    fp = np.tile(rs, 3)
+
+    def f(u):
+        u = np.asarray(u, float)
+        return np.interp(np.mod(u, p), xp, fp)
+
+    return f
+
+
+def _screw_thread_y(y0, y1, profile, n_theta=96):
+    """沿 +y 的梯形螺纹实体，覆盖转盘坐标 y ∈ [y0, y1]，轴在 x = z = 0。
+    螺纹相位只由 y 决定（u = y 处 θ = 0），丝杆和螺母刀具用同一个相位"""
+    us, rs = profile
+    tube = _helical_tube(
+        y0, y1, SCREW_LEAD, _periodic_radius(us, rs), us, n_theta=n_theta, n_rows=24
+    )
+    keep = manifold3d.Manifold.cylinder(y1 - y0, rs.max() + 1, rs.max() + 1, 96)
+    m = _manifold_to_trimesh(tube ^ keep.translate((0, 0, y0)))
+    # 局部 z（= 转盘 y）转到 +y：(x, y, z) → (x, z, −y)
+    m.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    return m
+
+
+def _y_cylinder(r, y0, y1, sections=96):
+    """沿 y 轴（x = z = 0）从 y0 到 y1 的圆柱"""
+    return trimesh.creation.cylinder(
+        radius=r, segment=[[0, y0, 0], [0, y1, 0]], sections=sections
+    )
+
+
+def _tilt_handwheel():
+    """俯仰手轮盘（沿 y，盘面 y ∈ [SCREW_Y_MIN, + T]）+ 轮毂，外缘一圈防滑凹槽"""
+    r = TILT_HANDWHEEL_D / 2
+    disc = Point(0, 0).buffer(r, quad_segs=64)
+    grooves = [
+        Point(r * np.cos(a), r * np.sin(a)).buffer(TILT_HANDWHEEL_GROOVE_R, quad_segs=8)
+        for a in np.linspace(0, 2 * np.pi, TILT_HANDWHEEL_GROOVES, endpoint=False)
+    ]
+    wheel = trimesh.creation.extrude_polygon(
+        disc.difference(unary_union(grooves)), TILT_HANDWHEEL_T
+    )
+    wheel.apply_transform(
+        trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0])
+    )
+    wheel.apply_translation([0, SCREW_Y_MIN, 0])
+    hub = _y_cylinder(HUB_R, SCREW_Y_MIN + TILT_HANDWHEEL_T - 0.5, HUB_Y1)
+    return [wheel, hub]
+
+
+def make_lead_screw():
+    """丝杆 + 俯仰手轮，一体打印（手轮贴平台竖着打印）。
+    局部坐标 = 转盘坐标里 x = 0、z = 0 的那根轴：轴为 +y，手轮在 −y 端；
+    y 方向的位置就是装好以后的位置（place_lead_screw 只转相位、抬到 SCREW_Z）。"""
+    thread = _screw_thread_y(THREAD_Y0, THREAD_Y1, _screw_profile())
+    front = _y_cylinder(FRONT_JOURNAL_R, HUB_Y1 - 0.5, THREAD_Y0 + 0.3)
+    rear = _y_cylinder(REAR_JOURNAL_R, THREAD_Y1 - 0.3, SCREW_Y_MAX)
+    screw = trimesh.boolean.union(
+        [thread, front, rear] + _tilt_handwheel(), engine="manifold"
+    )
+    # 后轴颈上的卡簧槽
+    groove = trimesh.creation.annulus(
+        r_min=GROOVE_R,
+        r_max=REAR_JOURNAL_R + 1,
+        segment=[[0, GROOVE_Y0, 0], [0, GROOVE_Y1, 0]],
+        sections=96,
+    )
+    return trimesh.boolean.difference([screw, groove], engine="manifold")
+
+
+def screw_phase(tilt_deg):
+    """俯仰到 tilt 时丝杆转过的弧度（绕 +y 轴右手方向）：螺母移 Δy，螺纹相位跟着移 Δy"""
+    return float(-2 * np.pi * (nut_y(tilt_deg) - nut_y(0)) / SCREW_LEAD)
+
+
+_SCREW_CACHE = {}
+
+
+def _cached(key, fn):
+    if key not in _SCREW_CACHE:
+        _SCREW_CACHE[key] = fn()
+    return _SCREW_CACHE[key].copy()
+
+
+def place_lead_screw(tilt_deg=0.0):
+    """丝杆在转盘坐标里：轴在 x = 0、z = SCREW_Z，相位与螺母位置吻合"""
+    s = _cached("screw", make_lead_screw)
+    s.apply_transform(
+        trimesh.transformations.rotation_matrix(screw_phase(tilt_deg), [0, 1, 0])
+    )
+    s.apply_translation([0, 0, SCREW_Z])
+    return s
+
+
+def make_nut_insert():
+    """可更换的螺母：NUT_W 见方、长 NUT_L 的方块，内梯形螺纹。局部坐标：中心在原点，轴为 +y。
+    螺纹相位按俯仰 0° 时的位置挖（place_nut 平移过去正好和 place_lead_screw 对上）"""
+    y_c = nut_y(0) + NUT_OFFSET
+    h = NUT_W / 2
+    block = _box(-h, h, y_c - NUT_L / 2, y_c + NUT_L / 2, -h, h)
+    cutter = _screw_thread_y(y_c - NUT_L / 2 - 1, y_c + NUT_L / 2 + 1, _nut_profile())
+    nut = trimesh.boolean.difference([block, cutter], engine="manifold")
+    nut.apply_translation([0, -y_c, 0])
+    return nut
+
+
+def print_orient_nut_insert(nut):
+    """螺母打印朝向：轴竖直，局部 +y 朝下（45° 那侧齿面朝下，陡的那侧朝上）"""
+    nut = nut.copy()
+    nut.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, [1, 0, 0]))
+    return _to_bed(nut)
+
+
+def print_orient_lead_screw(screw):
+    """丝杆打印朝向：手轮贴平台，局部 +y 朝上"""
+    screw = screw.copy()
+    screw.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+    return _to_bed(screw)
+
+
+def _teardrop_up(cx, cz, r, n=96):
+    """(x, z) 平面里的泪滴孔：圆 + 朝 +z 的 45° 尖顶（竖着打印时孔顶不悬空）"""
+    return affinity.rotate(_teardrop(cx, cz, r, n), 90, origin=(cx, cz))
+
+
+def build_nut_slider():
+    """螺母滑块（滑块局部坐标：销轴中心在原点，丝杆轴在 z = SCREW_Z − PIVOT_Z，沿 y）。
+    U 形：底板 + 两片侧板（上半截伸到销轴，开 Ø 2·PIVOT_HOLE_R 销孔）+ 两端挡板。
+    中间方槽放螺母（从上面放进去），侧板之间的空当给撑杆下端的环。正着打印（底板贴平台）。"""
+    zs = SCREW_Z - PIVOT_Z
+    zb = zs - NUT_HALF_POCKET - SLIDER_FLOOR
+    z_rim = zs + NUT_HALF_POCKET  # 方槽口（螺母顶面高 + 间隙）
+    w, wi = SLIDER_HALF_W, NUT_HALF_POCKET
+    parts = [_box(-w, w, SLIDER_Y0, SLIDER_Y1, zb, zs - wi)]  # 底板
+    # 两端挡板：中间开丝杆过孔（泪滴尖顶朝上，正好通到挡板顶）
+    for y0, y1 in (
+        (SLIDER_Y0, SLIDER_Y0 + SLIDER_END),
+        (SLIDER_Y1 - SLIDER_END, SLIDER_Y1),
+    ):
+        parts.append(_box(-wi - 0.01, wi + 0.01, y0, y1, zb, z_rim))
+    # 侧板 (y, z) 截面：下半截整段长，上半截收到包住销孔的圆弧
+    lower = Polygon(
+        [(SLIDER_Y0, zb), (SLIDER_Y1, zb), (SLIDER_Y1, z_rim), (SLIDER_Y0, z_rim)]
+    )
+    top = Point(0, 0).buffer(CHEEK_TOP_R, quad_segs=32)
+    cheek = unary_union(
+        [
+            lower,
+            top.union(lower).convex_hull.intersection(
+                Polygon(
+                    [
+                        (SLIDER_Y0, z_rim - 0.01),
+                        (SLIDER_Y1, z_rim - 0.01),
+                        (SLIDER_Y1, CHEEK_TOP_R + 1),
+                        (SLIDER_Y0, CHEEK_TOP_R + 1),
+                    ]
+                )
+            ),
+        ]
+    )
+    for sx in (-1, 1):
+        x0, x1 = sorted((sx * wi, sx * w))
+        parts.append(_prism_x(orient(cheek, 1.0), x0, x1))
+    slider = trimesh.boolean.union(parts, engine="manifold")
+    hole = _extrude_xz(_teardrop_up(0, zs, SLIDER_HOLE_R), SLIDER_Y0 - 1, SLIDER_Y1 + 1)
+    pin = trimesh.creation.extrude_polygon(
+        affinity.rotate(_teardrop(0, 0, PIVOT_HOLE_R), 90, origin=(0, 0)), 2 * w + 2
+    )
+    # extrude 沿局部 z：(y, z) 截面 → 沿 x 的孔
+    pin.apply_transform(
+        np.array([[0, 0, 1, -w - 1], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
+    )
+    c = SLIDER_CHAMFER
+    chamfer = _prism_x(
+        Polygon(
+            [
+                (SLIDER_Y1 - c - 1, zb - 1),
+                (SLIDER_Y1 + 1, zb - 1),
+                (SLIDER_Y1 + 1, zb + c + 1),
+            ]
+        ),
+        -w - 1,
+        w + 1,
+    )
+    return trimesh.boolean.difference([slider, hole, pin, chamfer], engine="manifold")
+
+
+def place_nut(tilt_deg=0.0):
+    """滑块 + 螺母（转盘坐标）：销轴中心在 (0, nut_y(tilt), PIVOT_Z)"""
+    slider = _cached("slider", build_nut_slider)
+    nut = _cached("nut", make_nut_insert)
+    nut.apply_translation([0, NUT_OFFSET, SCREW_Z - PIVOT_Z])
+    both = trimesh.util.concatenate([slider, nut])
+    both.apply_translation([0, nut_y(tilt_deg), PIVOT_Z])
+    return both
+
+
+def make_screw_clip():
+    """丝杆后轴颈的卡簧：C 形平片，开口比槽底窄，从上往下按进卡簧槽。平放打印"""
+    ring = (
+        Point(0, 0)
+        .buffer(CLIP_R_OUT, quad_segs=48)
+        .difference(Point(0, 0).buffer(CLIP_R_IN, quad_segs=48))
+    )
+    mouth = Polygon(
+        [
+            (-CLIP_MOUTH / 2, 0),
+            (CLIP_MOUTH / 2, 0),
+            (CLIP_MOUTH / 2, -CLIP_R_OUT - 1),
+            (-CLIP_MOUTH / 2, -CLIP_R_OUT - 1),
+        ]
+    )
+    return trimesh.creation.extrude_polygon(orient(ring.difference(mouth), 1.0), CLIP_T)
+
+
+def place_screw_clip():
+    """卡簧卡在后轴颈槽里（转盘坐标），开口朝下"""
+    clip = make_screw_clip()
+    # 局部 xy 平面 → 转盘 xz 平面（局部 −y 开口 → −z），厚度方向局部 +z → +y
+    clip.apply_transform(
+        np.array(
+            [[1, 0, 0, 0], [0, 0, 1, CLIP_Y0], [0, 1, 0, SCREW_Z], [0, 0, 0, 1]], float
+        )
+    )
+    return clip
+
+
+def make_seat_screw():
+    """转盘座台阶螺丝：螺丝头（带防滑凹槽）在下，z = 0 起；光杆 Ø12 穿过底板；
+    下端 M12 外螺纹拧进转盘顶面的盲孔。螺丝头贴平台竖着打印"""
+    head = trimesh.creation.cylinder(
+        radius=SEAT_SCREW_HEAD_D / 2,
+        segment=[[0, 0, 0], [0, 0, SEAT_SCREW_HEAD_H]],
+        sections=96,
+    )
+    grips = []
+    for i in range(10):
+        a = 2 * np.pi * i / 10
+        g = trimesh.creation.cylinder(
+            radius=1.8, height=SEAT_SCREW_HEAD_H + 2, sections=24
+        )
+        g.apply_translation(
+            [
+                SEAT_SCREW_HEAD_D / 2 * np.cos(a),
+                SEAT_SCREW_HEAD_D / 2 * np.sin(a),
+                SEAT_SCREW_HEAD_H / 2,
+            ]
+        )
+        grips.append(g)
+    head = trimesh.boolean.difference([head] + grips, engine="manifold")
+    shoulder = trimesh.creation.cylinder(
+        radius=SEAT_SCREW_HOLE_R - 0.15,
+        segment=[
+            [0, 0, SEAT_SCREW_HEAD_H - 0.5],
+            [0, 0, SEAT_SCREW_HEAD_H + SEAT_BASE_T],
+        ],
+        sections=96,
+    )
+    rod = make_thread_rod(SEAT_SCREW_THREAD + 1)
+    rod.apply_translation([0, 0, _SEAT_ROD_Z0])
+    return trimesh.boolean.union([head, shoulder, rod], engine="manifold")
+
+
+_SEAT_ROD_Z0 = (
+    SEAT_SCREW_HEAD_H + SEAT_BASE_T - 1
+)  # 螺丝局部：螺纹杆起点（伸进光杆 1 mm）
+
+
+def place_seat_screws():
+    """两颗台阶螺丝倒过来拧在转盘上（转盘坐标）：螺丝头压在底板顶面，螺纹相位与盲孔一致。
+
+    螺丝倒装后螺纹走向反过来：v2 牙型关于牙底平台中点对称，f(−u) = f(u + THREAD_FLAT)，
+    所以相位取负再补一个平台宽（同 v2 的 _yaw_knob_local）。"""
+    head_top = SEAT_BASE_TOP + SEAT_SCREW_HEAD_H
+    rod_start = head_top - _SEAT_ROD_Z0  # 螺纹杆起点倒装后的绝对高度
+    turns = THREAD_FLAT - (rod_start - SEAT_SCREW_HOLE_Z0) / THREAD_PITCH
+    screws = []
+    for x, y in SEAT_SCREW_XY:
+        s = make_seat_screw()
+        s.apply_transform(
+            trimesh.transformations.rotation_matrix(2 * np.pi * turns, [0, 0, 1])
+        )
+        s.apply_transform(trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0]))
+        s.apply_translation([x, y, head_top])
+        screws.append(s)
+    return trimesh.util.concatenate(screws)
+
+
+def place_hinge_pins():
+    """两颗 v2 铰链销（转盘坐标）：头在耳板外侧，螺杆朝里，螺纹相位与耳板孔一致（同 v2）"""
+    pins = []
+    for sx in (-1, 1):
+        head_x = sx * (LUG_X + LUG_T / 2 + PIN_HEAD_H)
+        cutter_x0 = sx * LUG_X - LUG_T / 2 - 1
+        pin = make_hinge_pin()
+        pin.apply_transform(
+            trimesh.transformations.rotation_matrix(
+                2 * np.pi * ((head_x - cutter_x0) / THREAD_PITCH), [0, 0, 1]
+            )
+        )
+        pin.apply_transform(
+            trimesh.transformations.rotation_matrix(sx * -np.pi / 2, [0, 1, 0])
+        )
+        pin.apply_translation([head_x, 0, HINGE_Z])
+        pins.append(pin)
+    return trimesh.util.concatenate(pins)
+
+
+def build_seat():
+    """转盘座（转盘坐标）：底板坐在转盘顶面上，两颗台阶螺丝固定；
+    中间两道导向墙夹住螺母滑块（只能沿 y 走），前后两个轴承座托丝杆；
+    x = ±LUG_X 两片耳板，开 v2 铰链销的 M12 螺纹孔（轴高 HINGE_Z）。
+
+    半径 > SEAT_R 的部分底面按 45° 往外往上收：既高出蜗杆顶 WORM_CLEAR_Z（转到 ±50°
+    都扫不到蜗杆和托架盖子），正着打印（底板贴平台）时也不悬空。
+    底板盖住转盘顶面的防松方销孔，方销拔不出来。"""
+    base = trimesh.creation.cylinder(
+        radius=SEAT_R, segment=[[0, 0, DISC_TOP], [0, 0, SEAT_BASE_TOP]], sections=180
+    )
+    # 底板前缘截到前轴承座：前面让给俯仰手轮
+    base = trimesh.boolean.intersection(
+        [
+            base,
+            _box(
+                -SEAT_R - 1,
+                SEAT_R + 1,
+                FRONT_BLOCK_Y0,
+                SEAT_R + 1,
+                DISC_TOP - 1,
+                SEAT_BASE_TOP + 1,
+            ),
+        ],
+        engine="manifold",
+    )
+    parts = [base]
+    # 导向槽槽底：后段被 45° 斜面截成斜坡，一直接到后轴承座底下。没有它，后轴承座最低的
+    # 前下缘（x = 0）下面是空的滑块通道，打印时第一层悬空。槽底顶面离滑块底面 0.3，
+    # 后段跟着滑块后缘的倒角按 45° 抬高
+    slider_bot = SCREW_Z - NUT_HALF_POCKET - SLIDER_FLOOR  # 32.85
+    floor_top = slider_bot - 0.3
+    y_bend = nut_y(TILT_MAX) + SLIDER_Y1 - SLIDER_CHAMFER
+    y_end = REAR_BLOCK_Y0 + 0.5
+    floor = _prism_x(
+        Polygon(
+            [
+                (0.0, DISC_TOP),
+                (y_end, DISC_TOP),
+                (y_end, floor_top + (y_end - y_bend)),
+                (y_bend, floor_top),
+                (0.0, floor_top),
+            ]
+        ),
+        -GUIDE_X0 - 0.5,
+        GUIDE_X0 + 0.5,
+    )
+    parts.append(floor)
+    for sx in (-1, 1):
+        x0, x1 = sorted((sx * GUIDE_X0, sx * GUIDE_X1))
+        parts.append(_box(x0, x1, FRONT_BLOCK_Y0, REAR_BLOCK_Y1, DISC_TOP, GUIDE_TOP))
+    parts.append(
+        _box(
+            -GUIDE_X1,
+            GUIDE_X1,
+            FRONT_BLOCK_Y0,
+            FRONT_BLOCK_Y1,
+            DISC_TOP,
+            FRONT_BLOCK_TOP,
+        )
+    )
+    parts.append(
+        _box(
+            -GUIDE_X1, GUIDE_X1, REAR_BLOCK_Y0, REAR_BLOCK_Y1, DISC_TOP, REAR_BLOCK_TOP
+        )
+    )
+    lug = Polygon(
+        [
+            (-LUG_BASE_HALF, DISC_TOP),
+            (LUG_BASE_HALF, DISC_TOP),
+            (LUG_R, HINGE_Z),
+            (-LUG_R, HINGE_Z),
+        ]
+    ).union(Point(0, HINGE_Z).buffer(LUG_R, quad_segs=48))
+    for sx in (-1, 1):
+        parts.append(
+            _prism_x(orient(lug, 1.0), sx * LUG_X - LUG_T / 2, sx * LUG_X + LUG_T / 2)
+        )
+    seat = trimesh.boolean.union(parts, engine="manifold")
+
+    # 半径 > SEAT_R：底面不低于 WORM_CLEAR_Z，再按 45° 往外抬
+    far = 80.0
+    under = _revolve_rz(
+        Polygon(
+            [
+                (SEAT_R, DISC_TOP - 1),
+                (SEAT_R + far, DISC_TOP - 1),
+                (SEAT_R + far, WORM_CLEAR_Z + far),
+                (SEAT_R, WORM_CLEAR_Z),
+            ]
+        ),
+        0,
+        360,
+    )
+    cuts = [under]
+    cuts.append(
+        _extrude_xz(
+            _teardrop_up(0, SCREW_Z, FRONT_BORE_R),
+            FRONT_BLOCK_Y0 - 1,
+            FRONT_BLOCK_Y1 + 1,
+        )
+    )
+    cuts.append(
+        _extrude_xz(
+            _teardrop_up(0, SCREW_Z, REAR_BORE_R), REAR_BLOCK_Y0 - 1, REAR_BLOCK_Y1 + 1
+        )
+    )
+    for x, y in SEAT_SCREW_XY:
+        c = trimesh.creation.cylinder(
+            radius=SEAT_SCREW_HOLE_R,
+            segment=[[x, y, DISC_TOP - 1], [x, y, SEAT_BASE_TOP + 1]],
+            sections=96,
+        )
+        cuts.append(c)
+    # 铰链销螺纹孔：沿 x；正着打印时 +z 朝上，刀具局部 −x 对应 +z（同 v2）
+    for sx in (-1, 1):
+        c = make_thread_hole_cutter(LUG_T + 2, roof_dir=(-1, 0))
+        c.apply_transform(_X_TO_Z)
+        c.apply_translation([sx * LUG_X - LUG_T / 2 - 1, 0, HINGE_Z])
+        cuts.append(c)
+    return trimesh.boolean.difference([seat] + cuts, engine="manifold")

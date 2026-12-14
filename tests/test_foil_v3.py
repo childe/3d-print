@@ -402,3 +402,223 @@ def test_disc_bolt_printable_head_down():
 
 def test_worm_cap_printable():
     _check_print(print_orient_cap(make_worm_cap()), min_bed=50)
+
+
+# ===================== Task 4：转盘座、丝杆、螺母滑块 =====================
+
+from foil_reflector_bracket import LUG_T, LUG_X, PIN_SHANK  # noqa: E402
+
+from foil_reflector_bracket_v3 import (  # noqa: E402
+    HINGE_Z,
+    PIVOT_PIN_R,
+    PIVOT_RING_R,
+    PIVOT_RING_W,
+    PIVOT_Z,
+    SCREW_LEAD,
+    SCREW_Z,
+    STRUT_DROP,
+    TILT_HANDWHEEL_D,
+    TILT_HANDWHEEL_Y,
+    build_nut_slider,
+    build_seat,
+    make_lead_screw,
+    make_nut_insert,
+    make_screw_clip,
+    make_seat_screw,
+    place_hinge_pins,
+    place_lead_screw,
+    place_nut,
+    place_screw_clip,
+    place_seat_screws,
+    print_orient_lead_screw,
+    print_orient_nut_insert,
+)
+
+
+@pytest.fixture(scope="module")
+def seat():
+    return build_seat()
+
+
+def rot_about_y_axis_through_screw(deg):
+    """绕丝杆轴线（x = 0，z = SCREW_Z，沿 y）转 deg 度（转盘坐标）"""
+    m = trimesh.transformations.rotation_matrix(
+        np.radians(deg), [0, 1, 0], point=[0, 0, SCREW_Z]
+    )
+    return m
+
+
+def test_stack_exports():
+    assert HINGE_Z == pytest.approx(PIVOT_Z + STRUT_DROP)
+    assert SCREW_Z <= PIVOT_Z
+    assert TILT_HANDWHEEL_Y < 0
+    assert 30 <= TILT_HANDWHEEL_D <= 40
+    # 俯仰手轮整个在转盘顶面之上
+    assert SCREW_Z - TILT_HANDWHEEL_D / 2 > DISC_TOP + 0.5
+
+
+@pytest.mark.parametrize("tilt", [0, 7.3, 10, 20, 30, 33.3, 40])
+def test_nut_rides_screw_without_clash(seat, tilt):
+    screw, nut = place_lead_screw(tilt), place_nut(tilt)
+    assert clash_volume(seat, nut) < 0.5
+    assert clash_volume(screw, nut) < 0.5  # 螺纹有间隙
+    assert clash_volume(seat, screw) < 0.5
+
+
+@pytest.mark.parametrize("tilt", [0, 20])
+def test_nut_off_by_half_lead_clashes(tilt):
+    """反证：螺母沿 y 错开半个导程而丝杆不转，必须明显干涉（说明螺纹真的咬合）"""
+    nut = place_nut(tilt).apply_translation([0, SCREW_LEAD / 2, 0])
+    assert clash_volume(place_lead_screw(tilt), nut) > 1
+
+
+def test_nut_cannot_spin_in_guide(seat):
+    nut = place_nut(20).apply_transform(rot_about_y_axis_through_screw(5))
+    assert clash_volume(seat, nut) > 1
+
+
+@pytest.mark.parametrize("yaw", [-50, 50])
+def test_seat_and_tilt_wheel_clear_worm(seat, yaw):
+    worm = make_worm().apply_transform(worm_local_to_assembly())
+    for part in (seat.copy(), place_lead_screw(40), place_lead_screw(0)):
+        assert clash_volume(part.apply_transform(yaw_matrix(yaw)), worm) < 0.5
+
+
+def test_seat_sweep_clears_worm_every_5deg(seat):
+    worm = make_worm().apply_transform(worm_local_to_assembly())
+    for yaw in range(-50, 51, 5):
+        assert clash_volume(disc_at(seat, yaw), worm) < 0.5
+
+
+@pytest.mark.parametrize("yaw", [-50, 0, 50])
+def test_seat_and_tilt_drive_clear_hook_and_caps(seat, hook_full, caps, yaw):
+    """转盘座、丝杆（含手轮）、螺母滑块在 ±50° 和俯仰两端都不碰挂钩、蜗杆托架和盖子"""
+    parts = [seat, place_seat_screws(), place_screw_clip()]
+    parts += [place_lead_screw(t) for t in (0, 40)]
+    parts += [place_nut(t) for t in (0, 40)]
+    for p in parts:
+        p = disc_at(p, yaw)
+        assert clash_volume(p, hook_full) < 1e-3
+        assert clash_volume(p, caps) < 1e-3
+
+
+def test_seat_sits_on_disc_and_covers_lock_pin(seat, disc):
+    d0 = disc.copy()  # 转盘坐标
+    assert clash_volume(seat, d0) < 1e-3
+    to_local = np.linalg.inv(yaw_matrix(0))
+    pin = place_disc_lock_pin(0).apply_transform(to_local)
+    bolt = place_disc_bolt(0).apply_transform(to_local)
+    assert clash_volume(seat, pin) < 1e-3
+    assert clash_volume(seat, bolt) < 1e-3
+    # 方销往上退 0.5 mm 就顶到转盘座底面：拔不出来
+    assert clash_volume(seat, pin.apply_translation([0, 0, 0.5])) > 0.1
+
+
+def test_seat_screws_fit_and_hold_seat(seat, disc):
+    screws = place_seat_screws()
+    assert len(screws.split(only_watertight=False)) == 2
+    assert clash_volume(screws, disc) < 1e-3  # 螺纹相位对齐
+    assert clash_volume(screws, seat) < 1e-3
+    # 往上掀 0.3 mm 就被螺丝头压住；转 1° 就被台阶卡住
+    assert clash_volume(seat.copy().apply_translation([0, 0, 0.3]), screws) > 0.1
+    for a in (-1, 1):
+        assert clash_volume(seat.copy().apply_transform(rot_z(a)), screws) > 0.1
+
+
+def test_hinge_pins_thread_into_lugs(seat):
+    assert PIN_SHANK >= LUG_T  # 复用的 v2 铰链销穿过整片耳板
+    pins = place_hinge_pins()
+    assert clash_volume(pins, seat) < 1e-3
+    # 反证：销绕自身轴线转半圈（螺纹错开半个螺距）就和耳板螺纹干涉
+    turned = pins.copy().apply_transform(
+        trimesh.transformations.rotation_matrix(np.pi, [1, 0, 0], point=[0, 0, HINGE_Z])
+    )
+    assert clash_volume(turned, seat) > 1
+    # 螺杆从耳板外侧面一直伸过耳板内侧面
+    for p in pins.split(only_watertight=False):
+        assert np.abs(p.bounds[:, 0]).min() < LUG_X - LUG_T / 2
+
+
+@pytest.mark.parametrize("tilt", [0, 20, 40])
+def test_pivot_pin_and_ring_space(seat, tilt):
+    """销轴中心在 (0, nut_y, PIVOT_Z)：Ø PIVOT_PIN_R 的销穿过两片侧板；撑杆下端的环
+    （宽 PIVOT_RING_W、外半径 PIVOT_RING_R）套在销上，不碰滑块、螺母、丝杆和转盘座"""
+    c = np.array([0, nut_y(tilt), PIVOT_Z])
+    nut = place_nut(tilt)
+    pin = trimesh.creation.cylinder(radius=PIVOT_PIN_R, height=30, sections=64)
+    pin.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    pin.apply_translation(c)
+    assert clash_volume(pin, nut) < 1e-3
+    fat = trimesh.creation.cylinder(radius=PIVOT_PIN_R + 0.5, height=30, sections=64)
+    fat.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    fat.apply_translation(c)
+    assert clash_volume(fat, nut) > 1  # 销孔真的在这里
+    ring = trimesh.creation.annulus(
+        r_min=PIVOT_PIN_R + 0.3, r_max=PIVOT_RING_R, height=PIVOT_RING_W, sections=64
+    )
+    ring.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    ring.apply_translation(c)
+    for other in (nut, place_lead_screw(tilt), seat):
+        assert clash_volume(ring, other) < 1e-3
+
+
+def test_screw_axially_held(seat):
+    """丝杆轴向只有零点几毫米窜动：+y 由手轮轮毂顶前轴承座，−y 由卡簧顶后轴承座"""
+    screw, clip = place_lead_screw(0), place_screw_clip()
+    assert clash_volume(clip, seat) < 1e-3
+    assert clash_volume(clip, screw) < 1e-3
+    stops = trimesh.util.concatenate([seat, clip])
+    for dy in (-0.1, 0.1):
+        moved = screw.copy().apply_translation([0, dy, 0])
+        assert clash_volume(moved, stops) < 1e-3
+    for dy in (-0.6, 0.6):
+        moved = screw.copy().apply_translation([0, dy, 0])
+        assert clash_volume(moved, stops) > 0.05
+
+
+def test_lead_screw_layout():
+    s = make_lead_screw()
+    (x0, y0, z0), (x1, y1, z1) = s.bounds
+    assert x1 - x0 == pytest.approx(TILT_HANDWHEEL_D, abs=0.5)
+    assert y1 - y0 <= 180
+    # 手轮在 −y 端
+    sec = s.section(plane_origin=[0, y0 + 1, 0], plane_normal=[0, 1, 0])
+    assert np.ptp(sec.vertices[:, 0]) == pytest.approx(TILT_HANDWHEEL_D, abs=0.5)
+
+
+def _shallow_down_area(m, max_deg=45):
+    n = m.face_normals
+    above = m.triangles[:, :, 2].min(axis=1) > 0.5
+    shallow = (n[:, 2] < -np.cos(np.radians(max_deg))) & above
+    return m.area_faces[shallow].sum()
+
+
+def test_lead_screw_printable_upright():
+    """丝杆竖着打印（手轮贴平台）：螺纹朝下的齿面不比 45° 更平；
+    只有后轴颈卡簧槽的槽顶是 1 mm 宽的一圈小平台"""
+    m = print_orient_lead_screw(make_lead_screw())
+    _check_print(m, min_bed=500)
+    assert _shallow_down_area(m) < 30
+
+
+def test_nut_insert_printable_axis_vertical():
+    m = print_orient_nut_insert(make_nut_insert())
+    _check_print(m, min_bed=150)
+    assert _shallow_down_area(m) < 1.0
+
+
+def test_seat_printable_upright(seat):
+    m = seat.copy()
+    m.apply_translation([0, 0, -m.bounds[0][2]])
+    _check_print(m)
+
+
+def test_nut_slider_printable_upright():
+    m = build_nut_slider()
+    m.apply_translation([0, 0, -m.bounds[0][2]])
+    _check_print(m)
+
+
+def test_small_parts_printable():
+    _check_print(make_screw_clip(), min_bed=50)
+    _check_print(make_seat_screw(), min_bed=100)
