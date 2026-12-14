@@ -410,10 +410,12 @@ from foil_reflector_bracket import LUG_T, LUG_X, PIN_SHANK  # noqa: E402
 
 from foil_reflector_bracket_v3 import (  # noqa: E402
     HINGE_Z,
+    PIVOT_CHEEK_R,
+    PIVOT_CHEEK_X_IN,
+    PIVOT_CHEEK_X_OUT,
     PIVOT_PIN_R,
-    PIVOT_RING_R,
-    PIVOT_RING_W,
     PIVOT_Z,
+    SLIDER_HALF_W,
     SCREW_LEAD,
     SCREW_Z,
     STRUT_DROP,
@@ -539,27 +541,45 @@ def test_hinge_pins_thread_into_lugs(seat):
         assert np.abs(p.bounds[:, 0]).min() < LUG_X - LUG_T / 2
 
 
+def _x_tube(r_in, r_out, x0, x1, c):
+    """沿 x 的圆管（r_in = 0 时是实心圆柱），轴线过 c"""
+    if r_in > 0:
+        m = trimesh.creation.annulus(
+            r_min=r_in, r_max=r_out, height=x1 - x0, sections=64
+        )
+    else:
+        m = trimesh.creation.cylinder(radius=r_out, height=x1 - x0, sections=64)
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    m.apply_translation([c[0] + (x0 + x1) / 2, c[1], c[2]])
+    return m
+
+
+def test_hinge_height_target():
+    """控制方裁定：铰链轴不高于 95（v2 是 81.15）"""
+    assert HINGE_Z <= 95
+    assert PIVOT_CHEEK_X_IN > SLIDER_HALF_W
+
+
 @pytest.mark.parametrize("tilt", [0, 20, 40])
-def test_pivot_pin_and_ring_space(seat, tilt):
-    """销轴中心在 (0, nut_y, PIVOT_Z)：Ø PIVOT_PIN_R 的销穿过两片侧板；撑杆下端的环
-    （宽 PIVOT_RING_W、外半径 PIVOT_RING_R）套在销上，不碰滑块、螺母、丝杆和转盘座"""
+def test_pivot_pins_and_fork_space(seat, tilt):
+    """销轴中心在 (0, nut_y, PIVOT_Z)：两根 Ø 2·PIVOT_PIN_R 短销从叉板插进滑块两侧的盲孔；
+    叉板（|x| ∈ [X_IN, X_OUT]、绕销轴半径 PIVOT_CHEEK_R 的圆盘）不碰滑块、螺母、丝杆、
+    转盘座和台阶螺丝"""
     c = np.array([0, nut_y(tilt), PIVOT_Z])
     nut = place_nut(tilt)
-    pin = trimesh.creation.cylinder(radius=PIVOT_PIN_R, height=30, sections=64)
-    pin.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
-    pin.apply_translation(c)
-    assert clash_volume(pin, nut) < 1e-3
-    fat = trimesh.creation.cylinder(radius=PIVOT_PIN_R + 0.5, height=30, sections=64)
-    fat.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
-    fat.apply_translation(c)
-    assert clash_volume(fat, nut) > 1  # 销孔真的在这里
-    ring = trimesh.creation.annulus(
-        r_min=PIVOT_PIN_R + 0.3, r_max=PIVOT_RING_R, height=PIVOT_RING_W, sections=64
-    )
-    ring.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
-    ring.apply_translation(c)
-    for other in (nut, place_lead_screw(tilt), seat):
-        assert clash_volume(ring, other) < 1e-3
+    for sx in (-1, 1):
+        x0, x1 = sorted((sx * 10.0, sx * PIVOT_CHEEK_X_OUT))
+        pin = _x_tube(0, PIVOT_PIN_R, x0, x1, c)
+        assert clash_volume(pin, nut) < 1e-3
+        fat = _x_tube(0, PIVOT_PIN_R + 0.5, x0, x1, c)
+        assert clash_volume(fat, nut) > 1  # 盲孔真的在这里
+        # 盲孔不通到方槽：短销伸太深就顶到孔底
+        deep = _x_tube(0, PIVOT_PIN_R, -9.0, 9.0, c)
+        assert clash_volume(deep, nut) > 1
+        x0, x1 = sorted((sx * PIVOT_CHEEK_X_IN, sx * PIVOT_CHEEK_X_OUT))
+        cheek = _x_tube(PIVOT_PIN_R + 0.3, PIVOT_CHEEK_R, x0, x1, c)
+        for other in (nut, place_lead_screw(tilt), seat, place_seat_screws()):
+            assert clash_volume(cheek, other) < 1e-3
 
 
 def test_screw_axially_held(seat):

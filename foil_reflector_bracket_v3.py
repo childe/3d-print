@@ -1051,9 +1051,11 @@ def place_disc_bolt(yaw_deg=0.0):
 # ===================== 转盘座、丝杆、螺母滑块（Task 4）=====================
 # 叠高（转盘坐标，z 同装配坐标）：
 #   转盘顶面 DISC_TOP = 25.3 → 转盘座底板（顶面 SEAT_BASE_TOP）→ 丝杆轴 SCREW_Z
-#   → 螺母滑块侧板上的销轴 PIVOT_Z → 铰链轴 HINGE_Z = PIVOT_Z + STRUT_DROP。
+#   = 螺母滑块两侧的销轴 PIVOT_Z → 铰链轴 HINGE_Z = PIVOT_Z + STRUT_DROP。
 # SCREW_Z 由俯仰手轮定：手轮 Ø36 在转盘顶面上方（离转向轴 < 40），手轮最低点要高出 DISC_TOP。
-# PIVOT_Z 由撑杆下端的环定：环（外半径 PIVOT_RING_R）套在销上，从螺母上面过，留 0.55。
+# 销轴和丝杆同高（PIVOT_Z = SCREW_Z）：撑杆下端是一个叉子，两片叉板夹在滑块两侧外面，
+# 各套一根沿 x 的短销（两根短销同轴，插进滑块侧板上的盲孔，不穿过丝杆）。
+# 这样铰链比“环套在螺母上面的销”低 17 mm，HINGE_Z = 92.5（v2 是 81.15）。
 TILT_HANDWHEEL_D = 36.0
 TILT_HANDWHEEL_T = 6.0
 TILT_HANDWHEEL_GROOVES = 16
@@ -1062,12 +1064,10 @@ SCREW_Z = 44.5  # 手轮最低点 26.5，比转盘顶面高 1.2
 NUT_W = 18.0  # 螺母方块截面边长（x、z）
 NUT_L = 16.0  # 螺母长（y）
 NUT_POCKET_CLEAR = 0.15  # 螺母和滑块方槽每边间隙
-PIVOT_PIN_R = 4.0  # 销轴半径（Task 5 做 Ø8 销，穿过滑块两片侧板和撑杆下端的环）
+PIVOT_PIN_R = 4.0  # 短销半径（Task 5 做两根 Ø8 短销，穿过叉板插进滑块侧板的盲孔）
 PIVOT_HOLE_R = PIVOT_PIN_R + 0.2
-PIVOT_RING_R = 7.3  # 给撑杆下端的环留的外半径（销孔 4.3 + 壁 3）
-PIVOT_RING_W = 16.0  # 环宽：两片侧板之间的空当 2 × NUT_HALF_POCKET = 18.3
-PIVOT_Z = SCREW_Z + NUT_W / 2 + NUT_POCKET_CLEAR + 0.55 + PIVOT_RING_R  # 61.5
-HINGE_Z = PIVOT_Z + STRUT_DROP  # 109.5
+PIVOT_Z = SCREW_Z  # 44.5
+HINGE_Z = PIVOT_Z + STRUT_DROP  # 92.5
 
 # ---- 梯形丝杆：单头，导程 SCREW_LEAD，牙深 0.5·导程 ----
 # 丝杆竖着打印（手轮贴平台，+y 朝上）。轴向截面在一个导程里沿 +y 依次是：
@@ -1084,20 +1084,26 @@ NUT_CLEAR = 0.3
 SCREW_ROOT_R = SCREW_D / 2 - SCREW_DEPTH  # 4.5
 
 # ---- 螺母滑块（滑块局部坐标：销轴中心在原点，丝杆轴在 z = SCREW_Z − PIVOT_Z）----
-# 滑块是一个 U 形槽：底板 + 两片侧板（同时是夹销轴的侧板）+ 两端挡板（丝杆穿过）。
+# 滑块是一个 U 形槽：底板 + 两片厚侧板（外面开短销盲孔）+ 两端挡板（丝杆穿过）。
 # 螺母从上面放进方槽，丝杆拧进去以后螺母就出不来；换螺母时把丝杆退出来。
 # 螺母中心比销轴往 −y 偏 3 mm：滑块后端离销轴近一些，后轴承座可以往前挪，
 # 后轴承座底下的 45° 斜面（见 build_seat）才包得住轴承孔。
 NUT_OFFSET = -3.0
 SLIDER_FLOOR = 2.5
-SLIDER_SIDE = 3.0
+SLIDER_SIDE = 5.5  # 侧板厚：短销盲孔深 SLIDER_SIDE − PIN_HOLE_SKIN
 SLIDER_END = 3.0
 SLIDER_HOLE_R = SCREW_D / 2 + 0.6  # 挡板上给丝杆的过孔
 NUT_HALF_POCKET = NUT_W / 2 + NUT_POCKET_CLEAR  # 9.15
-SLIDER_HALF_W = NUT_HALF_POCKET + SLIDER_SIDE  # 12.15
+SLIDER_HALF_W = NUT_HALF_POCKET + SLIDER_SIDE  # 14.65
+PIN_HOLE_SKIN = 0.8  # 盲孔底到方槽内壁：方槽壁不开洞，螺母定位不受影响
 SLIDER_Y0 = NUT_OFFSET - NUT_L / 2 - NUT_POCKET_CLEAR - SLIDER_END  # −14.15
 SLIDER_Y1 = NUT_OFFSET + NUT_L / 2 + NUT_POCKET_CLEAR + SLIDER_END  # 8.15
-CHEEK_TOP_R = 8.0  # 侧板顶上包住销孔的圆弧半径
+# 撑杆叉板可以占的空间（转盘坐标，绕销轴）：|x| ∈ [PIVOT_CHEEK_X_IN, PIVOT_CHEEK_X_OUT]，
+# 销轴以下不超过半径 PIVOT_CHEEK_R（叉板往上、往 +y 伸出撑杆腿）。
+# 下面是导向墙顶（GUIDE_TOP）和转盘座台阶螺丝头，都让开了这个空间
+PIVOT_CHEEK_X_IN = SLIDER_HALF_W + 0.5  # 15.15
+PIVOT_CHEEK_X_OUT = PIVOT_CHEEK_X_IN + 6.0  # 21.15
+PIVOT_CHEEK_R = 7.3  # 销孔 4.3 + 壁 3
 # 滑块底面后缘 45° 倒角：转盘座导向槽后段的槽底按 45° 往上抬（接住后轴承座，见 build_seat），
 # 滑块走到 40° 时后缘不碰那段斜槽底
 SLIDER_CHAMFER = 2.5
@@ -1109,9 +1115,10 @@ SEAT_BASE_T = 4.7
 SEAT_BASE_TOP = DISC_TOP + SEAT_BASE_T  # 30.0
 GUIDE_CLEAR = 0.3  # 滑块侧面到导向墙
 GUIDE_WALL = 4.0
-GUIDE_X0 = SLIDER_HALF_W + GUIDE_CLEAR  # 12.45 导向墙内面
-GUIDE_X1 = GUIDE_X0 + GUIDE_WALL  # 16.45
-GUIDE_TOP = SCREW_Z + 1.0  # 导向墙顶低于销孔：销轴可以从侧面插进去
+GUIDE_X0 = SLIDER_HALF_W + GUIDE_CLEAR  # 14.95 导向墙内面
+GUIDE_X1 = GUIDE_X0 + GUIDE_WALL  # 18.95
+# 导向墙只到叉板下缘以下 0.7：滑块侧面下半截贴着墙（防转），叉板从墙顶上面过
+GUIDE_TOP = PIVOT_Z - PIVOT_CHEEK_R - 0.7  # 36.5
 BLOCK_T = 4.0  # 前、后轴承座厚
 END_GAP = 1.0  # 俯仰到 0° / 40° 时滑块离轴承座；再多拧就顶住，是两端的硬限位
 FRONT_BLOCK_Y1 = nut_y(0) + SLIDER_Y0 - END_GAP  # −22.57
@@ -1151,9 +1158,9 @@ CLIP_MOUTH = 6.2  # 开口比槽底直径 7 窄：卡上去时两臂各撑开 0.
 # ---- 转盘座固定：两颗打印的台阶螺丝，从座顶面往下拧进转盘顶面的 M12 盲孔 ----
 # 台阶（光杆 Ø12）配座上 Ø12.3 的孔：定位、防转（转 1° 就被卡住）；螺丝头压住底板：防掀。
 # 放在 +x 一侧：−x 一侧转盘底下有限位弧形槽，盲孔打不深。
-SEAT_SCREW_XY = ((25.5, 13.0), (25.5, -13.0))
+SEAT_SCREW_XY = ((27.5, 12.0), (27.5, -12.0))
 SEAT_SCREW_HOLE_R = 6.15
-SEAT_SCREW_HEAD_D = 16.0
+SEAT_SCREW_HEAD_D = 14.0  # 头在导向墙（x 18.95）和耳板（x 35）之间
 SEAT_SCREW_HEAD_H = 5.0
 SEAT_SCREW_THREAD = 9.0  # 拧进转盘的螺纹长
 SEAT_SCREW_HOLE_DEPTH = 10.0
@@ -1166,10 +1173,10 @@ SEAT_SCREW_HOLE_Z0 = DISC_TOP - SEAT_SCREW_HOLE_DEPTH  # 盲孔底
 #   < 0.5 MPa；轮毂端面（约 90 mm²）、卡簧（约 140 mm²）的压应力都 < 1 MPa。
 # - 自锁：螺旋角 5.2°（screw_lead_angle），PETG 摩擦角约 14°，加上 45° 齿面，风推不动丝杆。
 #   手拧：力矩 ≈ 70 × 5.25 × tan(5° + 19°) ≈ 0.16 N·m，手轮边缘约 9 N。
-# - 销轴 Ø8 双剪：75 / (2 × 50 mm²) < 1 MPa。
-# - 耳板：铰链销上每侧约 40 N，耳板根部 10 × 44 mm，高 84 mm，弯曲应力约 1 MPa。
-# - 转盘座台阶螺丝：掀翻力矩约 20 N × 0.2 m = 4 N·m，最坏绕座 +x 边翻，力臂约 16 mm，
-#   两颗螺丝共受约 250 N，M12 旋合 9 mm，牙根剪切 < 1 MPa，螺杆拉应力约 2 MPa。
+# - 两根 Ø8 短销各单剪：75 / (2 × 50 mm²) < 1 MPa；盲孔深 4.7，孔壁压应力约 2 MPa。
+# - 耳板：铰链销上每侧约 40 N，耳板根部 10 × 44 mm，高 67 mm，弯曲应力约 1 MPa。
+# - 转盘座台阶螺丝：掀翻力矩约 20 N × 0.2 m = 4 N·m，最坏绕座 +x 边翻，力臂约 14.5 mm，
+#   两颗螺丝共受约 280 N，M12 旋合 9 mm，牙根剪切 < 1 MPa，螺杆拉应力约 2 MPa。
 
 
 def _screw_profile():
@@ -1329,8 +1336,8 @@ def _teardrop_up(cx, cz, r, n=96):
 
 def build_nut_slider():
     """螺母滑块（滑块局部坐标：销轴中心在原点，丝杆轴在 z = SCREW_Z − PIVOT_Z，沿 y）。
-    U 形：底板 + 两片侧板（上半截伸到销轴，开 Ø 2·PIVOT_HOLE_R 销孔）+ 两端挡板。
-    中间方槽放螺母（从上面放进去），侧板之间的空当给撑杆下端的环。正着打印（底板贴平台）。"""
+    U 形：底板 + 两片侧板（外面各开一个 Ø 2·PIVOT_HOLE_R 短销盲孔，轴线沿 x 过销轴中心）
+    + 两端挡板。中间方槽放螺母（从上面放进去）。正着打印（底板贴平台）。"""
     zs = SCREW_Z - PIVOT_Z
     zb = zs - NUT_HALF_POCKET - SLIDER_FLOOR
     z_rim = zs + NUT_HALF_POCKET  # 方槽口（螺母顶面高 + 间隙）
@@ -1342,38 +1349,19 @@ def build_nut_slider():
         (SLIDER_Y1 - SLIDER_END, SLIDER_Y1),
     ):
         parts.append(_box(-wi - 0.01, wi + 0.01, y0, y1, zb, z_rim))
-    # 侧板 (y, z) 截面：下半截整段长，上半截收到包住销孔的圆弧
-    lower = Polygon(
-        [(SLIDER_Y0, zb), (SLIDER_Y1, zb), (SLIDER_Y1, z_rim), (SLIDER_Y0, z_rim)]
-    )
-    top = Point(0, 0).buffer(CHEEK_TOP_R, quad_segs=32)
-    cheek = unary_union(
-        [
-            lower,
-            top.union(lower).convex_hull.intersection(
-                Polygon(
-                    [
-                        (SLIDER_Y0, z_rim - 0.01),
-                        (SLIDER_Y1, z_rim - 0.01),
-                        (SLIDER_Y1, CHEEK_TOP_R + 1),
-                        (SLIDER_Y0, CHEEK_TOP_R + 1),
-                    ]
-                )
-            ),
-        ]
-    )
     for sx in (-1, 1):
         x0, x1 = sorted((sx * wi, sx * w))
-        parts.append(_prism_x(orient(cheek, 1.0), x0, x1))
+        parts.append(_box(x0, x1, SLIDER_Y0, SLIDER_Y1, zb, z_rim))
     slider = trimesh.boolean.union(parts, engine="manifold")
     hole = _extrude_xz(_teardrop_up(0, zs, SLIDER_HOLE_R), SLIDER_Y0 - 1, SLIDER_Y1 + 1)
-    pin = trimesh.creation.extrude_polygon(
-        affinity.rotate(_teardrop(0, 0, PIVOT_HOLE_R), 90, origin=(0, 0)), 2 * w + 2
+    # 两侧短销盲孔（泪滴尖顶朝上），从侧板外面开到离方槽内壁 PIN_HOLE_SKIN
+    pin_sec = orient(
+        affinity.rotate(_teardrop(0, zs, PIVOT_HOLE_R), 90, origin=(0, zs)), 1.0
     )
-    # extrude 沿局部 z：(y, z) 截面 → 沿 x 的孔
-    pin.apply_transform(
-        np.array([[0, 0, 1, -w - 1], [1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 1]], float)
-    )
+    pins = [
+        _prism_x(pin_sec, wi + PIN_HOLE_SKIN, w + 1),
+        _prism_x(pin_sec, -w - 1, -wi - PIN_HOLE_SKIN),
+    ]
     c = SLIDER_CHAMFER
     chamfer = _prism_x(
         Polygon(
@@ -1386,7 +1374,7 @@ def build_nut_slider():
         -w - 1,
         w + 1,
     )
-    return trimesh.boolean.difference([slider, hole, pin, chamfer], engine="manifold")
+    return trimesh.boolean.difference([slider, hole, chamfer] + pins, engine="manifold")
 
 
 def place_nut(tilt_deg=0.0):
